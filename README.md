@@ -20,6 +20,10 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 - **Light and dark**: follows Windows until you choose.
 - **Your files stay yours**: every page is a plain `.md` file, saved as you type. Nothing is sent anywhere. Deleted pages move to a `trash` folder.
 
+| The slash menu | Blocks in the dark theme |
+| --- | --- |
+| ![The slash menu](docs/slash.png) | ![Blocks in the dark theme](docs/blocks-dark.png) |
+
 ## Install
 
 1. Download [`slash-pad.exe`](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe) and run it. The file is not code-signed, so Windows SmartScreen may appear: choose **More info** → **Run anyway**.

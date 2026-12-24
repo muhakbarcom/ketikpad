@@ -20,6 +20,10 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 - **Terang dan gelap**: mengikuti Windows sampai kamu memilih sendiri.
 - **File tetap milikmu**: tiap halaman adalah file `.md` biasa dan tersimpan otomatis. Tidak ada data yang dikirim ke mana pun. Halaman yang dihapus pindah ke folder `trash`.
 
+| Menu slash | Blok dengan tema gelap |
+| --- | --- |
+| ![Menu slash](docs/slash.png) | ![Blok dengan tema gelap](docs/blocks-dark.png) |
+
 ## Instalasi
 
 1. Unduh [`slash-pad.exe`](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe) lalu jalankan. File belum memiliki sertifikat code-signing, jadi Windows SmartScreen mungkin muncul: pilih **More info** → **Run anyway**.
