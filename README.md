@@ -1,0 +1,78 @@
+# SlashPad for Windows
+
+**English** · [Bahasa Indonesia](README.id.md)
+
+A free, open-source notepad for Windows that types like Notion: slash commands, Markdown shortcuts, and blocks you can drag. One portable `.exe` of about **420 KB**, no installer, no account, no Electron. Built natively with Rust and Direct2D.
+
+**[Download for Windows](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe)** · [Website](https://muhakbarcom.github.io/slash-pad/)
+
+![SlashPad with tabs, a breadcrumb, nested pages and a page of to-dos](docs/pages-light.png)
+
+## Features
+
+- **Slash menu**: type `/` and pick a block, or keep typing to filter (`/todo`, `/h2`, `/code`).
+- **Markdown as you type**: `#`, `-`, `1.`, `[]`, `>` and friends turn into blocks; `**bold**`, `*italic*`, `~~strike~~` and `` `code` `` are styled as you close them.
+- **Blocks**: text, three headings, bulleted, numbered and to-do lists, toggles, quotes, callouts, code and dividers, all of which can be nested.
+- **Drag to rearrange**: hover a line and drag its dots, or click them to duplicate, delete or turn it into something else.
+- **Tabs**: keep several pages open and drag them into order; each remembers its place and undo history, also when you switch back and forth.
+- **Pages inside pages**: nest them as deep as you like; the breadcrumb shows where you are and leads back up. Type `/page` to add a subpage with a link to it, or drag pages in the side bar to nest and reorder them.
+- **Pages with instant search**: `Ctrl + K` looks through titles and contents.
+- **Light and dark**: follows Windows until you choose.
+- **Your files stay yours**: every page is a plain `.md` file, saved as you type. Nothing is sent anywhere. Deleted pages move to a `trash` folder.
+
+## Install
+
+1. Download [`slash-pad.exe`](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe) and run it. The file is not code-signed, so Windows SmartScreen may appear: choose **More info** → **Run anyway**.
+2. Pages are kept in `Documents\SlashPad`. To carry them along with the app instead, create a folder named `data` next to `slash-pad.exe` before starting it.
+
+## Typing shortcuts
+
+| Type at the start of a line | You get |
+| --- | --- |
+| `#` `##` `###` + space | Heading 1, 2, 3 |
+| `-` or `*` + space | Bulleted list |
+| `1.` + space | Numbered list |
+| `[]` + space | To-do |
+| `>` + space | Toggle |
+| `"` + space | Quote |
+| `!` + space | Callout |
+| ` ``` ` | Code block |
+| `---` | Divider |
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl + K` | Find a page |
+| `Ctrl + N` | New page |
+| `Ctrl + T` / `W` | New tab / close tab |
+| `Ctrl + Tab`, `Ctrl + 1` … `9` | Switch tabs |
+| `Alt + ←` / `→`, or the side buttons of the mouse | Back / forward |
+| `Ctrl + click` or middle click on a page | Open it in a new tab |
+| `Ctrl + B` / `I` / `U` / `E` | Bold / italic / underline / code |
+| `Ctrl + Shift + S` | Strikethrough |
+| `Ctrl + Shift + 0` … `8` | Turn into text, heading 1–3, to-do, bullet, number, toggle, code |
+| `Tab` / `Shift + Tab` | Nest / un-nest |
+| `Shift + Enter` | Line break inside a block |
+| `Ctrl + Enter` | Check a to-do, open a toggle, or leave a code block |
+| `Ctrl + Shift + ↑` / `↓` | Move the block |
+| `Ctrl + D` | Duplicate the block |
+| `Ctrl + Shift + V` | Paste as plain text |
+| `Ctrl + click` | Open a link |
+| `Ctrl + Shift + L` | Light / dark |
+| `Ctrl + \` | Show / hide the side bar |
+
+## Build from source
+
+Needs [Rust](https://rustup.rs) with the Windows MSVC toolchain.
+
+```powershell
+cargo test
+cargo build --release
+```
+
+The result is `target/release/slash-pad.exe`.
+
+## License
+
+[MIT](LICENSE). SlashPad is an independent project and is not affiliated with Notion Labs, Inc.

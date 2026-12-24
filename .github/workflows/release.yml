@@ -1,0 +1,32 @@
+# Pushing a tag such as v0.1.0 builds the exe and publishes it as a release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the version in Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd target/release
+          sha256sum slash-pad.exe > slash-pad.exe.sha256
+          gh release create "$GITHUB_REF_NAME" slash-pad.exe slash-pad.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --title "SlashPad $GITHUB_REF_NAME" \
+            --notes "Download slash-pad.exe and run it. For 64-bit Windows only."
