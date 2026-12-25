@@ -1,4 +1,5 @@
 /* The slant everywhere on the page is the slash of the logo: 0.458 across for 1 down. */
+@font-face { font-family: Figtree; src: url(fonts/figtree.ttf) format("truetype"); font-weight: 300 900; font-display: swap; }
 :root {
   --bg: #ffffff; --tint: #f6f6f4; --ink: #2f2e2a; --soft: #5f5e5a; --line: #e0e0dd; --key: #ffffff; --blue: #1f6fc4; --link: #1f6fc4;
   --wash: #e3eefa; --button: #2f2e2a; --on-button: #ffffff; --hover: #efefec; --shadow: 0 16px 36px -10px rgb(11 28 48 / .16);
