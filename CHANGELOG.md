@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- **Today**: `Ctrl + J` opens a page for today, ready to write. Days are kept together under "Daily notes".
+- **Small window**: `Ctrl + M` shrinks SlashPad to a small window with today's page that stays above other apps. `Esc` puts it away and brings back the page you were on.
+- **From any app**: pick a shortcut under the note icon at the bottom of the side bar, and it opens the small window wherever you are. SlashPad then keeps running next to the clock when you close it; right-click its icon there to quit. This is off until you turn it on. "Start with Windows" in the same menu has it ready after every restart.
+
 ## 0.3.0
 
 - **Tables**: type `/table`, then `Tab` and `Enter` to move between cells. Add rows and columns with the strips along the edges, or click the dots for more. Cells copied from a spreadsheet become a table.

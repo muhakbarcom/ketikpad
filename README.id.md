@@ -15,6 +15,7 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 - **Blok**: teks, tiga tingkat judul, daftar bullet, nomor, dan to-do, toggle, kutipan, callout, kode, dan garis pemisah. Semuanya bisa bertingkat.
 - **Tabel**: ketik `/tabel` lalu pindah antar sel dengan `Tab` dan `Enter`. Tambah baris dan kolom lewat tepinya, atur perataannya dari menu, atau tempel sel langsung dari spreadsheet.
 - **Gambar**: ketik `/gambar`, tempel screenshot, atau jatuhkan file ke halaman, lalu tarik tepinya untuk mengubah ukuran. Gambar disalin ke folder `images` di sebelah halamanmu.
+- **Catat cepat**: `Ctrl + J` membuka halaman hari ini, dan `Ctrl + M` membukanya di jendela kecil yang selalu di atas. Pilih pintasan lewat ikon catatan supaya bisa dibuka dari aplikasi mana pun; SlashPad lalu tetap berjalan di dekat jam, dan bisa ikut menyala bersama Windows kalau kamu mau.
 - **Geser untuk menyusun**: arahkan mouse ke baris lalu tarik titik-titiknya, atau klik untuk menduplikasi, menghapus, atau mengubah jenisnya.
 - **Tab**: buka beberapa halaman sekaligus dan geser urutannya; tiap tab mengingat posisi dan riwayat undo-nya saat kamu berpindah-pindah.
 - **Halaman di dalam halaman**: bisa bertingkat sedalam apa pun; breadcrumb menunjukkan posisimu dan jalan kembali ke atas. Ketik `/page` untuk menambah subhalaman beserta tautannya, atau seret halaman di sidebar untuk menyusunnya.
@@ -67,6 +68,8 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 | `Ctrl + B` / `I` / `U` / `E` | Tebal / miring / garis bawah / kode |
 | `Ctrl + Shift + S` | Coret |
 | `Ctrl + Shift + 0` … `8` | Ubah jadi teks, judul 1–3, to-do, bullet, nomor, toggle, kode |
+| `Ctrl + J` | Halaman hari ini |
+| `Ctrl + M` | Jendela kecil berisi halaman hari ini, dan sebaliknya; `Esc` menutupnya |
 | `Tab` / `Shift + Tab` | Masuk / keluar satu tingkat, atau ke sel tabel berikutnya / sebelumnya |
 | `Shift + Enter` | Ganti baris di dalam blok atau sel |
 | `Ctrl + Enter` | Centang to-do, buka toggle, atau keluar dari blok kode atau tabel |

@@ -3,6 +3,9 @@
 use crate::model::Kind;
 use crate::table::TableOp;
 
+/// Keys on offer for opening the small window from any app.
+pub const HOTKEYS: [&str; 4] = ["Ctrl+Alt+N", "Ctrl+Alt+Space", "Ctrl+Shift+Space", "Alt+Shift+N"];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Turn(Kind),
@@ -40,6 +43,15 @@ pub enum Action {
     /// Ask whether to delete it for good; `None` is everything in the trash.
     AskPurge(Option<usize>),
     Purge(Option<usize>),
+    /// Switch between the small window and the full one.
+    Small,
+    OnTop,
+    /// Ask which keys open the small window from any app.
+    AskHotkey,
+    /// Start with Windows, or no longer.
+    Autostart,
+    /// Counts within `HOTKEYS`; `None` turns it off.
+    Hotkey(Option<usize>),
     Cancel,
 }
 

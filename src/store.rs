@@ -79,10 +79,32 @@ impl Store {
 
     /// Adds a page to the top of the list, at index 0.
     pub fn create(&mut self, text: &str) -> io::Result<()> {
+        self.create_as(text, "")
+    }
+
+    /// The page for this day, inside the page that holds them all. Both are made when missing,
+    /// which changes the positions of other pages. Their files say what they are, so either
+    /// can be renamed or moved.
+    pub fn daily(&mut self, day: &str, title: &str) -> io::Result<usize> {
+        let find = |s: &Self, ending: &str| s.pages.iter().position(|p| p.file.ends_with(ending));
+        let mark = format!("-daily-{day}");
+        if let Some(i) = find(self, &format!("{mark}.md")) {
+            return Ok(i);
+        }
+        if find(self, "-daily.md").is_none() {
+            self.create_as("# Daily notes\n", "-daily")?;
+        }
+        self.create_as(&format!("# {title}\n\n"), &mark)?;
+        let home = find(self, "-daily.md");
+        self.set_parent(0, home);
+        Ok(0)
+    }
+
+    fn create_as(&mut self, text: &str, mark: &str) -> io::Result<()> {
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let mut n = 0;
         let file = loop {
-            let name = if n == 0 { format!("{secs}.md") } else { format!("{secs}-{n}.md") };
+            let name = if n == 0 { format!("{secs}{mark}.md") } else { format!("{secs}-{n}{mark}.md") };
             // A page in the trash keeps its name, so it can come back under it.
             if !self.dir.join(&name).exists() && !self.dir.join("trash").join(&name).exists() {
                 break name;

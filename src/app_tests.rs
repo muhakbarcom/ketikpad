@@ -1180,6 +1180,7 @@ fn every_icon_says_what_it_does() {
     assert_eq!(r.app.view.said, None, "not before the mouse has rested");
     let all = [
         (Hit::Trash, "Trash"),
+        (Hit::Quick, "Quick notes"),
         (Hit::Folder, "Open the folder with your pages"),
         (Hit::Theme, "Dark mode"),
         (Hit::Updates, "Check for updates"),
@@ -1244,4 +1245,108 @@ fn gallery_of_tables_and_pictures() {
     r.shot("table-light");
     r.key(VK_L, CTRL_SHIFT);
     r.shot("table-dark");
+}
+
+fn daily_pages(r: &Rig) -> Vec<(String, Option<String>)> {
+    let s = &r.app.store;
+    let named = |i: usize| s.pages[i].title.clone();
+    (0..s.pages.len()).filter(|&i| s.pages[i].file.contains("-daily-")).map(|i| (named(i), s.parent(i).map(named))).collect()
+}
+
+#[test]
+fn today_has_one_page() {
+    let mut r = Rig::new("today");
+    r.typing("before");
+    let old = r.app.store.pages[r.app.page].file.clone();
+    r.click(r.at(Hit::Today));
+    assert_eq!(daily_pages(&r), [(date().1, Some("Daily notes".into()))]);
+    r.typing("first");
+    r.key(VK_J, CTRL);
+    r.typing("second");
+    r.shot("today");
+    assert_eq!(r.rows().iter().map(|r| r.2.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+    // Renaming it does not make a second one.
+    r.key(VK_HOME, CTRL);
+    r.typing("My day ");
+    r.key(VK_LEFT, Mods { alt: true, ..NONE });
+    assert_eq!(r.app.store.pages[r.app.page].file, old);
+    assert_eq!(r.rows()[0].2, "before");
+    r.key(VK_J, CTRL);
+    assert_eq!(daily_pages(&r).len(), 1);
+    assert!(r.app.title().starts_with("My day "));
+    // One in the trash is not used again.
+    r.app.trash_page(r.app.page);
+    r.key(VK_J, CTRL);
+    assert_eq!(daily_pages(&r), [(date().1, Some("Daily notes".into()))]);
+}
+
+#[test]
+fn small_window_writes_to_today_and_returns() {
+    let mut r = Rig::new("small");
+    r.typing("work in progress");
+    let front = r.app.store.pages[r.app.page].file.clone();
+    r.key(VK_M, CTRL);
+    assert_eq!(r.app.request.take(), Some(Request::Small));
+    r.app.enter_small();
+    r.app.view.resize(630, 690, 1.5);
+    r.paint();
+    r.typing("[] call the bank\nbuy milk");
+    r.shot("small");
+    assert_eq!(r.app.tabs.len(), 2);
+    assert!(r.app.on_top());
+    r.click(r.at(Hit::Pin));
+    assert!(!r.app.on_top());
+    r.click(r.at(Hit::Pin));
+    for (hit, text) in [(Hit::Pin, "Stop keeping on top"), (Hit::Expand, "Open the full window"), (Hit::Close, "Put away")] {
+        let at = r.at(hit);
+        assert_eq!(tip_at(&mut r, at), Some(text));
+    }
+    let (x, y) = (100.0, 10.0);
+    assert!(r.app.is_title_bar(x, y) && !r.app.is_title_bar(x, 60.0));
+    r.key(VK_OEM_5, CTRL);
+    assert_eq!(r.app.view.find_hit(Hit::Trash), None, "no side bar here");
+    r.click(r.at(Hit::Expand));
+    assert_eq!(r.app.request.take(), Some(Request::Expand));
+    r.key(VK_ESCAPE, NONE);
+    assert_eq!(r.app.request.take(), Some(Request::Close));
+    assert!(r.app.leave_small(false));
+    r.app.view.resize(1500, 1050, 1.5);
+    r.paint();
+    assert_eq!((r.app.tabs.len(), &r.app.store.pages[r.app.page].file), (1, &front));
+    assert_eq!(r.rows()[0].2, "work in progress");
+    assert!(!r.app.on_top());
+    // Coming back adds below what is there.
+    r.app.enter_small();
+    r.typing("again");
+    assert_eq!(r.rows().iter().map(|r| r.2.as_str()).collect::<Vec<_>>(), ["call the bank", "buy milk", "again"]);
+    assert!(r.app.leave_small(true));
+    r.paint();
+    assert_eq!((r.app.tabs.len(), r.rows().len()), (2, 3), "the full window keeps the page");
+}
+
+#[test]
+fn quick_menu_changes_the_settings() {
+    let mut r = Rig::new("quick");
+    r.click(r.at(Hit::Quick));
+    r.shot("quick-menu");
+    r.click(r.at(Hit::PopupRow(1)));
+    r.shot("quick-keys");
+    assert_eq!(r.app.hotkey(), None);
+    r.click(r.at(Hit::PopupRow(1)));
+    assert_eq!(r.app.hotkey(), Some(0));
+    r.click(r.at(Hit::Quick));
+    assert_eq!(r.app.view.find_hit(Hit::PopupRow(3)), None, "only offered where it can work");
+    r.key(VK_ESCAPE, NONE);
+    r.app.autostart = Some(false);
+    r.click(r.at(Hit::Quick));
+    r.shot("quick-start");
+    r.click(r.at(Hit::PopupRow(2)));
+    assert_eq!(r.app.request.take(), Some(Request::Autostart));
+    r.app.hotkey_taken(1, Some(0));
+    assert_eq!(r.app.hotkey(), Some(0), "keeps the keys that worked");
+    r.app.hotkey_taken(0, None);
+    assert_eq!(r.app.hotkey(), None);
+    r.click(r.at(Hit::Quick));
+    r.click(r.at(Hit::PopupRow(2)));
+    assert!(r.app.on_top());
 }

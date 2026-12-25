@@ -28,7 +28,9 @@ const PAGE_W: f32 = 708.0;
 const INDENT_W: f32 = 26.0;
 const POPUP_ROW_H: f32 = 34.0;
 const SIDE_ROW_H: f32 = 30.0;
-const PAGES_TOP: f32 = 158.0;
+const PAGES_TOP: f32 = 188.0;
+/// The only bar of the small window.
+const SMALL_H: f32 = 40.0;
 /// Space for the caption above the list of subpages, and the height of each.
 const CHILDREN_TOP: f32 = 46.0;
 const CHILD_H: f32 = 31.0;
@@ -119,6 +121,11 @@ pub enum Hit {
     Theme,
     Folder,
     Trash,
+    Today,
+    /// The menu about the small window, and that window's own buttons.
+    Quick,
+    Pin,
+    Expand,
     /// The panel about versions, and what can be pressed in it.
     Updates,
     UpdateNow,
@@ -269,7 +276,10 @@ pub struct Scene<'a> {
     /// No mouse button is doing anything.
     pub idle: bool,
     pub sidebar: bool,
+    pub small: bool,
     pub maximized: bool,
+    /// The window stays above others.
+    pub on_top: bool,
     pub side_scroll: f32,
     pub error: Option<&'a str>,
 }
@@ -511,6 +521,8 @@ pub struct View {
     /// What the last tooltip said.
     #[cfg(test)]
     pub said: Option<&'static str>,
+    /// Draw only the page, with one slim bar above it.
+    pub small: bool,
     numbers: Vec<u32>,
     hits: Vec<(Rect, Hit)>,
     strip: Strip,
@@ -565,6 +577,7 @@ impl View {
             resizing: None,
             #[cfg(test)]
             said: None,
+            small: false,
             numbers: Vec::new(),
             hits: Vec::new(),
             strip: Strip::default(),
@@ -781,7 +794,7 @@ impl View {
     pub fn layout(&mut self, ed: &Editor, sidebar: bool) {
         let left = if sidebar { SIDEBAR_W } else { 0.0 };
         let room = self.size.0 - left;
-        let gutter = ((room - PAGE_W) / 2.0).max(64.0);
+        let gutter = ((room - PAGE_W) / 2.0).max(if self.small { 52.0 } else { 64.0 });
         let page_w = (room - gutter * 2.0).max(120.0);
         let page_x = left + gutter;
 
@@ -855,7 +868,17 @@ impl View {
 
     /// Where the visible part of the page begins.
     pub fn top(&self) -> f32 {
-        HEADER_H + self.bar
+        self.header() + self.bar
+    }
+
+    /// Height of everything above the page, without the find bar.
+    fn header(&self) -> f32 {
+        if self.small { SMALL_H } else { HEADER_H }
+    }
+
+    /// Height of the part the window can be dragged by.
+    pub fn title_bar(&self) -> f32 {
+        if self.small { SMALL_H } else { TABS_H }
     }
 
     pub fn scroll_by(&mut self, dy: f32) {
@@ -978,9 +1001,13 @@ impl View {
         self.canvas.begin(w, h, scale, self.theme().background)?;
         self.hits.clear();
         self.paint_page(s);
-        self.paint_tabs(s);
-        self.paint_crumbs(s);
-        self.paint_caption(s);
+        if self.small {
+            self.paint_small_bar(s);
+        } else {
+            self.paint_tabs(s);
+            self.paint_crumbs(s);
+            self.paint_caption(s);
+        }
         if let Some(f) = s.find {
             self.paint_find(f, s);
         }
@@ -1367,6 +1394,33 @@ impl View {
         self.button(Rect::new(x + w * shown as f32 + 2.0, 8.0, 28.0, 28.0), "\u{E710}", Hit::NewTab, s);
     }
 
+    /// The page's name or the latest problem, and the buttons of the small window.
+    fn paint_small_bar(&mut self, s: &Scene) {
+        let t = self.theme();
+        let bar = Rect::new(0.0, 0.0, self.size.0, SMALL_H);
+        self.canvas.fill(bar, t.background);
+        self.canvas.fill(Rect::new(0.0, SMALL_H - 1.0, bar.w, 1.0), t.line);
+        self.hits.push((bar, Hit::Chrome));
+        let text = Rect::new(14.0, 0.0, (bar.w - 122.0).max(0.0), bar.h);
+        let (what, color) = s.error.map_or_else(|| (s.name(s.page), t.muted), |e| (e.to_string(), t.code_text));
+        self.canvas.text(&what, &self.fonts.label, text, color, Align::Left);
+        for (k, (icon, hit)) in [("\u{E718}", Hit::Pin), ("\u{E8A7}", Hit::Expand), ("\u{E8BB}", Hit::Close)].into_iter().enumerate() {
+            let r = Rect::new(bar.w - 100.0 + k as f32 * 32.0, 6.0, 28.0, 28.0);
+            if hit == Hit::Close {
+                if self.hovered(r, s) {
+                    self.canvas.fill_round(r, 5.0, t.hover);
+                }
+                self.canvas.text(icon, &self.fonts.icons_small, r, t.muted, Align::Center);
+                self.hits.push((r, hit));
+                continue;
+            }
+            self.button(r, icon, hit, s);
+            if hit == Hit::Pin && s.on_top {
+                self.canvas.text(icon, &self.fonts.icons, r, t.accent, Align::Center);
+            }
+        }
+    }
+
     /// Where the page lives, plus the word count or the latest problem.
     fn paint_crumbs(&mut self, s: &Scene) {
         let t = self.theme();
@@ -1447,9 +1501,10 @@ impl View {
     fn paint_find(&mut self, f: &Find, s: &Scene) {
         let t = self.theme();
         let left = if s.sidebar { SIDEBAR_W } else { 0.0 };
-        let bar = Rect::new(left, HEADER_H, self.size.0 - left, f.height());
+        let head = self.header();
+        let bar = Rect::new(left, head, self.size.0 - left, f.height());
         self.canvas.fill(bar, t.background);
-        self.canvas.fill(Rect::new(left, HEADER_H, bar.w, 1.0), t.line);
+        self.canvas.fill(Rect::new(left, head, bar.w, 1.0), t.line);
         self.canvas.fill(Rect::new(left, bar.y + bar.h - 1.0, bar.w, 1.0), t.line);
         self.hits.push((bar, Hit::Chrome));
 
@@ -1579,6 +1634,7 @@ impl View {
         for (k, (icon, label, key, hit)) in [
             ("\u{E721}", "Search", "Ctrl+K", Hit::Search),
             ("\u{E710}", "New page", "Ctrl+N", Hit::NewPage),
+            ("\u{E787}", "Today", "Ctrl+J", Hit::Today),
         ]
         .into_iter()
         .enumerate()
@@ -1650,13 +1706,14 @@ impl View {
         self.button(Rect::new(10.0, h - 37.0, 28.0, 28.0), icon, Hit::Theme, s);
         self.button(Rect::new(42.0, h - 37.0, 28.0, 28.0), "\u{ED25}", Hit::Folder, s);
         self.button(Rect::new(74.0, h - 37.0, 28.0, 28.0), "\u{E74D}", Hit::Trash, s);
+        self.button(Rect::new(106.0, h - 37.0, 28.0, 28.0), "\u{E70B}", Hit::Quick, s);
         if s.newer {
             let r = Rect::new(SIDEBAR_W - 92.0, h - 36.0, 80.0, 26.0);
             self.canvas.fill_round(r, 5.0, t.accent);
             self.canvas.text("Update", &self.fonts.label_bold, r, Color::hex(0xFFFFFF, 1.0), Align::Center);
             self.hits.push((r, Hit::Updates));
         } else {
-            self.button(Rect::new(106.0, h - 37.0, 28.0, 28.0), "\u{E895}", Hit::Updates, s);
+            self.button(Rect::new(138.0, h - 37.0, 28.0, 28.0), "\u{E895}", Hit::Updates, s);
         }
     }
 
@@ -1882,6 +1939,10 @@ fn tip(hit: Hit, s: &Scene, dark: bool) -> Option<(&'static str, &'static str)> 
         Hit::Theme => ("Dark mode", "Ctrl+Shift+L"),
         Hit::Folder => ("Open the folder with your pages", ""),
         Hit::Trash => ("Trash", ""),
+        Hit::Quick => ("Quick notes", ""),
+        Hit::Pin if s.on_top => ("Stop keeping on top", ""),
+        Hit::Pin => ("Keep on top", ""),
+        Hit::Expand => ("Open the full window", "Ctrl+M"),
         Hit::Updates if s.newer => ("See what is new and update", ""),
         Hit::Updates => ("Check for updates", ""),
         Hit::PanelClose => ("Close", "Esc"),
@@ -1890,6 +1951,7 @@ fn tip(hit: Hit, s: &Scene, dark: bool) -> Option<(&'static str, &'static str)> 
         Hit::Minimize => ("Minimize", ""),
         Hit::Maximize if s.maximized => ("Restore", ""),
         Hit::Maximize => ("Maximize", ""),
+        Hit::Close if s.small => ("Put away", "Esc"),
         Hit::Close => ("Close", "Alt+F4"),
         Hit::Handle(_) => ("Drag to move, click for options", ""),
         Hit::Plus(_) => ("Add a block below", "/"),

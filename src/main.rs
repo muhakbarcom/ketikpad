@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod autostart;
 mod canvas;
 mod clipboard;
 mod editor;
@@ -9,6 +10,7 @@ mod markdown;
 mod menu;
 mod model;
 mod picture;
+mod quick;
 mod store;
 mod table;
 mod update;
@@ -41,9 +43,27 @@ struct Window {
     save_pending: bool,
     title: String,
     dark_frame: Option<bool>,
+    on_top: bool,
+    /// The global keys in use, as an index into `HOTKEYS`.
+    hotkey: Option<usize>,
+    started: bool,
+    /// Set while the window is the small one.
+    small: Option<quick::Before>,
+    /// The hidden window fills the screen once it is shown again.
+    show_max: bool,
+    /// Really close, instead of staying next to the clock.
+    quit: bool,
 }
 
 impl Window {
+    fn set_autostart(&mut self, on: bool) {
+        let done = std::env::current_exe().map_err(Error::from).and_then(|exe| autostart::set(on, &exe));
+        self.app.autostart = Some(autostart::is_on());
+        if let Err(e) = done {
+            self.app.autostart_failed(e.message());
+        }
+    }
+
     /// Brings the window in step with the app after any event.
     fn sync(&mut self, hwnd: HWND) {
         unsafe {
@@ -59,6 +79,11 @@ impl Window {
             let request = self.app.request.take();
             if request == Some(Request::PickPictures) {
                 let _ = PostMessageW(Some(hwnd), WM_PICK, WPARAM(0), LPARAM(0));
+            } else if matches!(request, Some(Request::Small | Request::Expand)) {
+                let how = if request == Some(Request::Small) { quick::SMALL } else { quick::EXPAND };
+                let _ = PostMessageW(Some(hwnd), quick::WM_CHANGE, WPARAM(how), LPARAM(0));
+            } else if request == Some(Request::Autostart) {
+                self.set_autostart(self.app.autostart != Some(true));
             } else if let Some(request) = request {
                 let command = match request {
                     Request::Minimize => SC_MINIMIZE,
@@ -67,6 +92,16 @@ impl Window {
                     _ => SC_CLOSE,
                 };
                 let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0));
+            }
+            quick::sync_hotkey(hwnd, &mut self.app, &mut self.hotkey, !self.started);
+            self.started = true;
+            if self.hotkey.is_none() && self.app.autostart == Some(true) {
+                self.set_autostart(false);
+            }
+            if self.app.on_top() != self.on_top {
+                self.on_top = !self.on_top;
+                let layer = if self.on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                let _ = SetWindowPos(hwnd, Some(layer), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             let title = self.app.title();
             if title != self.title {
@@ -121,6 +156,31 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         return remove_title_bar(hwnd, wp, lp);
     }
     let cell = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Window>).as_ref();
+    if msg == quick::WM_CHANGE || msg == WM_HOTKEY {
+        if let Some(cell) = cell {
+            quick::change(hwnd, cell, if msg == WM_HOTKEY { quick::SMALL } else { wp.0 });
+        }
+        return LRESULT(0);
+    }
+    if msg == quick::WM_TRAY {
+        let hotkey = cell.and_then(|c| c.try_borrow().ok()).and_then(|w| w.hotkey);
+        let chosen = match lp.0 as u32 {
+            WM_LBUTTONUP => Some(quick::OPEN),
+            WM_RBUTTONUP => quick::tray_menu(hwnd, hotkey),
+            _ => None,
+        };
+        match (chosen, cell) {
+            (Some(quick::QUIT), Some(cell)) => {
+                if let Ok(mut win) = cell.try_borrow_mut() {
+                    win.quit = true;
+                }
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            (Some(what), Some(cell)) => quick::change(hwnd, cell, what),
+            _ => {}
+        }
+        return LRESULT(0);
+    }
     if msg == WM_PICK {
         // The window goes on painting while this is open, so nothing may be borrowed.
         let files = pick_pictures(hwnd).unwrap_or_default();
@@ -137,7 +197,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             return r;
         }
     }
+    if msg == quick::taskbar_created() && cell.is_some_and(|c| c.try_borrow().is_ok_and(|w| w.hotkey.is_some())) {
+        quick::show_tray(hwnd);
+    }
     if msg == WM_DESTROY {
+        quick::hide_tray(hwnd);
         PostQuitMessage(0);
     }
     DefWindowProcW(hwnd, msg, wp, lp)
@@ -209,9 +273,12 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_GETMINMAXINFO => {
             let s = scale_of(hwnd);
             let info = &mut *(lp.0 as *mut MINMAXINFO);
-            info.ptMinTrackSize = POINT { x: (560.0 * s) as i32, y: (360.0 * s) as i32 };
+            let (w, h) = if app.is_small() { (330.0, 240.0) } else { (560.0, 360.0) };
+            info.ptMinTrackSize = POINT { x: (w * s) as i32, y: (h * s) as i32 };
             return Some(LRESULT(0));
         }
+        // A double click on its bar opens the full window rather than a small one that fills the screen.
+        WM_NCLBUTTONDBLCLK if app.is_small() => app.request = Some(Request::Expand),
         WM_SETTINGCHANGE => app.system_theme_changed(system_dark()),
 
         WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -321,11 +388,25 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let _ = KillTimer(Some(hwnd), TIMER_CARET);
         }
         WM_CLOSE => {
-            save_placement(app, hwnd);
+            save_placement(win, hwnd);
+            let app = &mut win.app;
+            let leaving = app.restart || win.quit;
+            if !leaving && win.small.is_some() {
+                let _ = PostMessageW(Some(hwnd), quick::WM_CHANGE, WPARAM(quick::LEAVE), LPARAM(0));
+                return Some(LRESULT(0));
+            }
+            if !leaving && win.hotkey.is_some() {
+                if app.save() {
+                    let _ = PostMessageW(Some(hwnd), quick::WM_CHANGE, WPARAM(quick::HIDE), LPARAM(0));
+                }
+                win.sync(hwnd);
+                return Some(LRESULT(0));
+            }
             if !app.save() {
                 let text = w!("This page could not be saved. Close anyway and lose the latest changes?");
                 if MessageBoxW(Some(hwnd), text, w!("SlashPad"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
                     app.restart = false;
+                    win.quit = false;
                     win.sync(hwnd);
                     return Some(LRESULT(0));
                 }
@@ -342,18 +423,19 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     Some(LRESULT(0))
 }
 
-fn save_placement(app: &mut App, hwnd: HWND) {
-    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    if unsafe { GetWindowPlacement(hwnd, &mut p) }.is_ok() {
-        let r = p.rcNormalPosition;
-        let max = (p.showCmd == SW_SHOWMAXIMIZED.0 as u32) as i32;
-        app.store.set("window", format!("{},{},{},{},{max}", r.left, r.top, r.right, r.bottom));
+/// Remembers where the full window is, or was before the small one took its place.
+fn save_placement(win: &mut Window, hwnd: HWND) {
+    let p = win.small.as_ref().map_or_else(|| quick::placement(hwnd), |b| b.placement);
+    let r = p.rcNormalPosition;
+    if r.right > r.left {
+        let max = (quick::is_max(&p) || win.show_max) as i32;
+        win.app.store.set("window", format!("{},{},{},{},{max}", r.left, r.top, r.right, r.bottom));
     }
 }
 
 /// The remembered window rectangle, unless its monitor is gone.
-fn saved_placement(store: &Store) -> Option<(RECT, bool)> {
-    let n: Vec<i32> = store.get("window")?.split(',').filter_map(|v| v.parse().ok()).collect();
+fn saved_placement(store: &Store, key: &str) -> Option<(RECT, bool)> {
+    let n: Vec<i32> = store.get(key)?.split(',').filter_map(|v| v.parse().ok()).collect();
     let &[left, top, right, bottom, max] = n.as_slice() else { return None };
     let r = RECT { left, top, right, bottom };
     let seen = unsafe { !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_invalid() };
@@ -441,16 +523,23 @@ fn fail(text: &str) {
 
 fn main() -> Result<()> {
     unsafe {
+        let quiet = std::env::args().any(|a| a == autostart::HIDDEN);
         // Two copies writing the same pages would trip over each other; show the first one instead.
         let mutex = CreateMutexW(None, false, w!("Local\\SlashPadSingleInstance"))?;
         let running = GetLastError() == ERROR_ALREADY_EXISTS;
         // A copy that was given its own folder cannot clash.
         if running && std::env::var_os("SLASHPAD_DATA").is_none() {
-            if let Ok(other) = FindWindowW(CLASS, None) {
-                if IsIconic(other).as_bool() {
-                    let _ = ShowWindow(other, SW_RESTORE);
+            if let Some(other) = FindWindowW(CLASS, None).ok().filter(|_| !quiet) {
+                let mut id = 0;
+                GetWindowThreadProcessId(other, Some(&mut id));
+                let _ = AllowSetForegroundWindow(id);
+                if IsWindowVisible(other).as_bool() {
+                    if IsIconic(other).as_bool() {
+                        let _ = ShowWindow(other, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(other);
                 }
-                let _ = SetForegroundWindow(other);
+                let _ = PostMessageW(Some(other), quick::WM_CHANGE, WPARAM(quick::OPEN), LPARAM(0));
             }
             return Ok(());
         }
@@ -467,7 +556,7 @@ fn main() -> Result<()> {
                 return Ok(());
             }
         };
-        let placement = saved_placement(&store);
+        let placement = saved_placement(&store, "window");
         let exe = std::env::current_exe().unwrap_or_default();
         update::clean_up(exe.clone());
 
@@ -498,13 +587,25 @@ fn main() -> Result<()> {
             None,
         )?;
 
-        let app = App::new(hwnd, store, system_dark())?;
+        let mut app = App::new(hwnd, store, system_dark())?;
+        // Windows would start a copy that was given its own folder without telling it which.
+        if std::env::var_os("SLASHPAD_DATA").is_none() {
+            autostart::repair(&exe);
+            app.autostart = Some(autostart::is_on());
+        }
+        let quiet = quiet && app.hotkey().is_some();
         let state = Box::new(RefCell::new(Window {
             app,
             high: None,
             save_pending: false,
             title: String::new(),
             dark_frame: None,
+            on_top: false,
+            hotkey: None,
+            started: false,
+            small: None,
+            show_max: false,
+            quit: false,
         }));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*state as *const _ as isize);
         DragAcceptFiles(hwnd, true);
@@ -533,7 +634,11 @@ fn main() -> Result<()> {
             win.app.view.resize(c.right, c.bottom, scale_of(hwnd));
             win.sync(hwnd);
         }
-        let _ = ShowWindow(hwnd, show);
+        if quiet {
+            state.borrow_mut().show_max = show == SW_SHOWMAXIMIZED;
+        } else {
+            let _ = ShowWindow(hwnd, show);
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

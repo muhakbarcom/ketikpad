@@ -20,6 +20,7 @@ A small, native notepad that types like Notion. Everything is saved as you write
 
 - **Ctrl + K** finds a page by title or content
 - **Ctrl + F** finds and replaces text in the page
+- **Ctrl + J** opens today's note, **Ctrl + M** does so in a small window
 - **Ctrl + N** starts a new page, **Ctrl + T** opens another tab
 - **Tab** and **Shift + Tab** nest and un-nest
 - **Ctrl + Shift + ↑ / ↓** moves a line

@@ -3,18 +3,19 @@
 use crate::clipboard::{self, Pictures};
 use crate::editor::{pos, Editor, Pos};
 use crate::markdown;
-use crate::menu::{self, item, Action, Item};
+use crate::menu::{self, item, Action, Item, HOTKEYS};
 use crate::model::*;
 use crate::picture;
 use crate::store::{Store, Trashed};
 use crate::table::{self, TableOp};
 use crate::update::{self, State, Updater};
-use crate::view::{page_name, Find, Hit, Panel, Part, Popup, Scene, SideDrop, View, PICTURE_MIN, POPUP_ROWS, SIDEBAR_W, TABS_H};
+use crate::view::{page_name, Find, Hit, Panel, Part, Popup, Scene, SideDrop, View, PICTURE_MIN, POPUP_ROWS, SIDEBAR_W};
 use std::{fs, path::PathBuf, rc::Rc, time::SystemTime};
 use windows::{
     core::{w, Result, PCWSTR},
     Win32::{
         Foundation::HWND,
+        System::SystemInformation::GetLocalTime,
         UI::{Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
 };
@@ -45,6 +46,8 @@ enum Menu {
     About(usize),
     /// Look through deleted pages.
     Trash,
+    /// The small window and how to get to it.
+    Quick,
 }
 
 /// A page as it was left, with its undo history: editor, file contents, scroll position.
@@ -87,6 +90,10 @@ pub enum Request {
     Close,
     /// Ask for picture files and hand them to `add_files`.
     PickPictures,
+    /// Go to the small window, or from there to the full one with this page.
+    Small,
+    Expand,
+    Autostart,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -96,6 +103,14 @@ pub enum Cursor {
     Text,
     /// Something that can be made wider.
     Wide,
+}
+
+/// What to return to after the small window.
+struct Small {
+    /// The page that was in front.
+    back: String,
+    /// Today's page, if it got a tab only for this.
+    opened: Option<String>,
 }
 
 pub struct App {
@@ -130,6 +145,10 @@ pub struct App {
     pub focused: bool,
     pub maximized: bool,
     pub request: Option<Request>,
+    /// Whether Windows starts the app; `None` if this copy cannot offer that. Kept by the window.
+    pub autostart: Option<bool>,
+    /// Set while the window is the small one.
+    small: Option<Small>,
     sidebar: bool,
     side_scroll: f32,
     error: Option<String>,
@@ -177,6 +196,8 @@ impl App {
             focused: true,
             maximized: false,
             request: None,
+            autostart: None,
+            small: None,
             side_scroll: 0.0,
             error: None,
             saved_revision: 0,
@@ -456,6 +477,151 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------ daily notes and the small window
+
+    /// Where today's page is, making it first if there is none.
+    fn today(&mut self) -> Option<usize> {
+        if !self.save() {
+            return None;
+        }
+        let front = self.store.pages[self.page].file.clone();
+        let (day, title) = date();
+        let found = self.store.daily(&day, &title);
+        // Making pages moves the others.
+        self.page = self.store.index(&front).unwrap_or(self.page);
+        found.map_err(|e| self.error = Some(format!("Could not create a page: {e}"))).ok()
+    }
+
+    /// Opens today's page, ready to write below what is there.
+    fn open_today(&mut self, tab: bool) {
+        let Some(i) = self.today() else { return };
+        if tab && i != self.page {
+            self.open_in_new_tab(i);
+        } else {
+            self.open_page(i);
+        }
+        if self.error.is_none() {
+            self.write_below();
+        }
+    }
+
+    /// Puts the caret in an empty line at the end of the page.
+    fn write_below(&mut self) {
+        let last = *visible(&self.ed.blocks).last().unwrap();
+        if last == 0 || self.ed.block(last).kind != Kind::Text || !self.ed.block(last).text.is_empty() {
+            let end = self.ed.blocks.len() - 1;
+            self.ed.new_block_below(end);
+            while self.ed.block(self.ed.caret.b).indent > 0 {
+                self.ed.indent(true);
+            }
+        } else {
+            self.ed.move_to(pos(last, 0), false);
+        }
+        self.after_edit();
+    }
+
+    pub fn is_small(&self) -> bool {
+        self.small.is_some()
+    }
+
+    /// Turns the window into a small one with today's page.
+    pub fn enter_small(&mut self) {
+        self.popup = None;
+        self.panel = None;
+        self.drag = Drag::None;
+        self.view.resizing = None;
+        self.mouse = None;
+        self.close_find();
+        if self.small.is_none() {
+            self.small = Some(Small { back: self.tabs[self.tab].file.clone(), opened: None });
+            self.view.small = true;
+        }
+        let Some(i) = self.today() else { return };
+        let file = self.store.pages[i].file.clone();
+        if let Some(n) = self.tabs.iter().position(|t| t.file == file) {
+            self.switch_tab(n);
+        } else {
+            self.open_in_new_tab(i);
+            if let Some(small) = &mut self.small {
+                small.opened = Some(file.clone());
+            }
+        }
+        if self.tabs[self.tab].file == file {
+            self.write_below();
+        }
+    }
+
+    /// Back to the full window: with the page it had before, or with this one if it is to `stay`.
+    /// Returns false, changing nothing, while there is text that cannot be saved.
+    pub fn leave_small(&mut self, stay: bool) -> bool {
+        if !stay && !self.save() {
+            return false;
+        }
+        let Some(small) = self.small.take() else { return true };
+        self.view.small = false;
+        self.popup = None;
+        self.drag = Drag::None;
+        self.mouse = None;
+        if !stay {
+            if let Some(n) = self.tabs.iter().position(|t| t.file == small.back) {
+                self.switch_tab(n);
+            }
+            let opened = self.tabs.iter().position(|t| Some(&t.file) == small.opened.as_ref());
+            if let Some(n) = opened.filter(|&n| n != self.tab) {
+                self.close_tab(n);
+            }
+        }
+        true
+    }
+
+    /// The small window stays above others unless told not to; the full one only when asked.
+    pub fn on_top(&self) -> bool {
+        if self.is_small() { self.store.get("small_top") != Some("off") } else { self.store.get("top") == Some("on") }
+    }
+
+    fn toggle_on_top(&mut self) {
+        let on = if self.on_top() { "off" } else { "on" };
+        self.store.set(if self.is_small() { "small_top" } else { "top" }, on);
+    }
+
+    /// Which of `HOTKEYS` opens the small window from any app.
+    pub fn hotkey(&self) -> Option<usize> {
+        HOTKEYS.iter().position(|k| Some(*k) == self.store.get("hotkey"))
+    }
+
+    /// Another app has these keys, so the choice goes back to what it was.
+    pub fn hotkey_taken(&mut self, n: usize, back: Option<usize>) {
+        self.store.set("hotkey", back.map_or("", |n| HOTKEYS[n]));
+        self.error = Some(format!("{} is already used by another app", HOTKEYS[n]));
+    }
+
+    pub fn autostart_failed(&mut self, e: impl std::fmt::Display) {
+        self.error = Some(format!("Could not change what Windows starts: {e}"));
+    }
+
+    fn open_quick(&mut self) {
+        let key = self.hotkey().map_or("Off", |n| HOTKEYS[n]);
+        let top = if self.on_top() { "On" } else { "Off" };
+        let mut items = vec![
+            item("\u{E8A7}", "Small window", "Ctrl+M", Action::Small),
+            item("\u{E765}", "Open it from any app", key, Action::AskHotkey),
+            item("\u{E718}", "Keep on top", top, Action::OnTop),
+        ];
+        // Without the keys there would be nothing to wait for next to the clock.
+        if let (Some(on), Some(_)) = (self.autostart, self.hotkey()) {
+            items.insert(2, item("\u{E7E8}", "Start with Windows", if on { "On" } else { "Off" }, Action::Autostart));
+        }
+        self.open_menu(Menu::Quick, items, (106.0, self.view.size.1 - 12.0));
+    }
+
+    fn open_hotkeys(&mut self) {
+        let now = self.hotkey();
+        let icon = |n: Option<usize>| if n == now { "\u{E73E}" } else { "" };
+        let mut items = vec![item(icon(None), "Off", "", Action::Hotkey(None))];
+        items.extend((0..HOTKEYS.len()).map(|n| item(icon(Some(n)), HOTKEYS[n], "", Action::Hotkey(Some(n)))));
+        self.open_menu(Menu::Quick, items, (106.0, self.view.size.1 - 12.0));
+    }
+
     /// Makes a page inside the open one, links to it at the caret, and goes there.
     fn new_linked_page(&mut self) {
         if !self.save() {
@@ -687,7 +853,7 @@ impl App {
     fn show_found(&mut self, (i, a, z): (usize, usize, usize)) {
         self.ed.show(pos(i, a), pos(i, z));
         self.goal_x = None;
-        self.view.layout(&self.ed, self.sidebar);
+        self.view.layout(&self.ed, self.side());
         self.view.center(self.ed.caret);
     }
 
@@ -792,7 +958,7 @@ impl App {
 
     /// Where a page dragged in the side bar would land at this point.
     fn side_drop(&self, page: usize, x: f32, y: f32) -> Option<SideDrop> {
-        if !self.sidebar || x > SIDEBAR_W + 24.0 {
+        if !self.side() || x > SIDEBAR_W + 24.0 {
             return None;
         }
         let tree = self.store.tree();
@@ -933,7 +1099,7 @@ impl App {
     }
 
     fn caret_anchor(&mut self) -> (f32, f32) {
-        self.view.layout(&self.ed, self.sidebar);
+        self.view.layout(&self.ed, self.side());
         self.view.reveal(self.ed.caret);
         let r = self.view.caret_rect(self.ed.caret);
         (r.x - 8.0, r.y + r.h - self.view.scroll)
@@ -1168,6 +1334,11 @@ impl App {
                     shell_open(&url);
                 }
             }
+            (_, Action::Small) => self.request = Some(Request::Small),
+            (_, Action::Autostart) => self.request = Some(Request::Autostart),
+            (_, Action::OnTop) => self.toggle_on_top(),
+            (_, Action::AskHotkey) => self.open_hotkeys(),
+            (_, Action::Hotkey(n)) => self.store.set("hotkey", n.map_or("", |n| HOTKEYS[n])),
             (_, Action::Deleted(n)) => self.open_deleted(n),
             (_, Action::Restore(n)) => self.restore(n),
             (_, Action::AskPurge(n)) => self.ask_purge(n),
@@ -1221,7 +1392,7 @@ impl App {
     }
 
     fn after_edit(&mut self) {
-        self.view.layout(&self.ed, self.sidebar);
+        self.view.layout(&self.ed, self.side());
         self.view.reveal(self.ed.caret);
     }
 
@@ -1321,7 +1492,7 @@ impl App {
             VK_RIGHT => self.ed.move_right(m.shift),
             VK_UP | VK_DOWN if ctrl && m.shift => self.ed.move_block_by(key == VK_UP),
             VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT => {
-                self.view.layout(&self.ed, self.sidebar);
+                self.view.layout(&self.ed, self.side());
                 let x = *self.goal_x.get_or_insert(self.view.caret_rect(caret).x);
                 let steps = if matches!(key, VK_UP | VK_DOWN) { 1 } else { (self.view.size.1 / 32.0) as usize };
                 let mut to = caret;
@@ -1331,7 +1502,7 @@ impl App {
                 self.ed.move_to(to, m.shift);
             }
             VK_HOME | VK_END => {
-                self.view.layout(&self.ed, self.sidebar);
+                self.view.layout(&self.ed, self.side());
                 let end = key == VK_END;
                 let to = if ctrl {
                     let last = visible(&self.ed.blocks).pop().unwrap_or(0);
@@ -1356,6 +1527,10 @@ impl App {
             VK_DELETE => self.ed.delete(ctrl),
             VK_TAB if !m.alt && !ctrl => self.ed.indent(m.shift),
             VK_ESCAPE if self.find.is_some() => self.close_find(),
+            VK_ESCAPE if self.is_small() && self.ed.selection().is_none() => {
+                self.request = Some(Request::Close);
+                return true;
+            }
             VK_ESCAPE => self.ed.move_to(caret, false),
             VK_F3 => {
                 if self.find.is_some() {
@@ -1411,6 +1586,18 @@ impl App {
             VK_V => self.paste(shift),
             VK_D => self.ed.duplicate(self.ed.caret.b),
             VK_N => self.new_page(None, false),
+            VK_J => {
+                self.open_today(false);
+                return true;
+            }
+            VK_M => {
+                self.request = Some(if self.is_small() { Request::Expand } else { Request::Small });
+                return true;
+            }
+            VK_W if self.is_small() => {
+                self.request = Some(Request::Close);
+                return true;
+            }
             VK_F | VK_H => {
                 self.open_find(key == VK_H);
                 return true;
@@ -1679,6 +1866,9 @@ impl App {
             Some(Hit::MakeLink) => self.open_search(Menu::Url),
             Some(Hit::Updates) => self.open_updates(),
             Some(Hit::Trash) => self.open_search(Menu::Trash),
+            Some(Hit::Today) => self.open_today(m.ctrl),
+            Some(Hit::Quick) => self.open_quick(),
+            Some(Hit::Pin) => self.toggle_on_top(),
             Some(Hit::PopupRow(i)) => {
                 self.popup_run(i);
                 self.after_edit();
@@ -1725,7 +1915,7 @@ impl App {
                 shell_open(&dir.to_string_lossy());
             }
             Some(Hit::Sidebar) => self.toggle_sidebar(),
-            Some(hit @ (Hit::Minimize | Hit::Maximize | Hit::Close)) => self.drag = Drag::Button(hit),
+            Some(hit @ (Hit::Minimize | Hit::Maximize | Hit::Close | Hit::Expand)) => self.drag = Drag::Button(hit),
             Some(Hit::Style(bit)) => self.ed.toggle_style(bit),
             Some(Hit::Flip(i)) => {
                 self.ed.flip(i);
@@ -1778,17 +1968,7 @@ impl App {
     fn click_text(&mut self, x: f32, y: f32, m: Mods, n: u32) {
         if self.view.below_last_row(y) && !m.shift {
             // Clicking the empty space under the page continues writing there.
-            let last = *visible(&self.ed.blocks).last().unwrap();
-            if self.ed.block(last).kind != Kind::Text || !self.ed.block(last).text.is_empty() {
-                let end = self.ed.blocks.len() - 1;
-                self.ed.new_block_below(end);
-                while self.ed.block(self.ed.caret.b).indent > 0 {
-                    self.ed.indent(true);
-                }
-            } else {
-                self.ed.move_to(pos(last, 0), false);
-            }
-            return self.after_edit();
+            return self.write_below();
         }
         let p = self.view.text_at(x, y);
         if m.ctrl {
@@ -1817,6 +1997,7 @@ impl App {
                 self.request = Some(match hit {
                     Hit::Minimize => Request::Minimize,
                     Hit::Maximize => Request::Maximize,
+                    Hit::Expand => Request::Expand,
                     _ => Request::Close,
                 });
             }
@@ -1844,7 +2025,7 @@ impl App {
         } else if let Some((_, p)) = &mut self.popup {
             let max = p.items.len().saturating_sub(POPUP_ROWS);
             p.scroll = (p.scroll as f32 - notches * 2.0).round().clamp(0.0, max as f32) as usize;
-        } else if self.sidebar && x < SIDEBAR_W {
+        } else if self.side() && x < SIDEBAR_W {
             let max = self.view.side_scroll_max(self.store.tree().len());
             self.side_scroll = (self.side_scroll - notches * 60.0).clamp(0.0, max);
         } else {
@@ -1854,7 +2035,7 @@ impl App {
 
     /// Whether this point should behave like a title bar: drag, double click, snap.
     pub fn is_title_bar(&self, x: f32, y: f32) -> bool {
-        y < TABS_H && self.popup.is_none() && self.panel.is_none() && self.drag == Drag::None && self.view.hit(x, y) == Some(Hit::Chrome)
+        y < self.view.title_bar() && self.popup.is_none() && self.panel.is_none() && self.drag == Drag::None && self.view.hit(x, y) == Some(Hit::Chrome)
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -1889,7 +2070,15 @@ impl App {
         }
     }
 
+    /// Whether the side bar is showing. The small window has no room for it.
+    fn side(&self) -> bool {
+        self.sidebar && !self.is_small()
+    }
+
     fn toggle_sidebar(&mut self) {
+        if self.is_small() {
+            return;
+        }
         self.sidebar = !self.sidebar;
         self.store.set("sidebar", if self.sidebar { "on" } else { "off" });
     }
@@ -1903,7 +2092,7 @@ impl App {
     pub fn paint(&mut self) -> Result<()> {
         let children = self.unlinked_children();
         self.view.children = children.len();
-        self.view.layout(&self.ed, self.sidebar);
+        self.view.layout(&self.ed, self.side());
         let tree = self.store.tree();
         let found = self.found();
         let finding = self.finding();
@@ -1942,13 +2131,24 @@ impl App {
             children: &children,
             caret: self.caret_on && self.focused && !self.searching() && !finding && panel.is_none(),
             toolbar: self.ed.selection().is_some() && self.drag == Drag::None && self.popup.is_none() && panel.is_none() && !finding,
-            sidebar: self.sidebar,
+            sidebar: self.side(),
             maximized: self.maximized,
+            small: self.is_small(),
+            on_top: self.on_top(),
             side_scroll: self.side_scroll,
             error: self.error.as_deref(),
         };
         self.view.paint(&scene)
     }
+}
+
+/// Today for a file name and for a title.
+fn date() -> (String, String) {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let t = unsafe { GetLocalTime() };
+    let (day, month) = (DAYS[t.wDayOfWeek as usize % 7], MONTHS[(t.wMonth as usize).clamp(1, 12) - 1]);
+    (format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay), format!("{day}, {} {month} {}", t.wDay, t.wYear))
 }
 
 fn with_subpages(n: usize) -> String {

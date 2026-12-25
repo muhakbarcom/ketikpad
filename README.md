@@ -15,6 +15,7 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 - **Blocks**: text, three headings, bulleted, numbered and to-do lists, toggles, quotes, callouts, code and dividers, all of which can be nested.
 - **Tables**: type `/table` and move through the cells with `Tab` and `Enter`. Add rows and columns along the edges, align them from the menu, or paste cells straight from a spreadsheet.
 - **Pictures**: type `/image`, paste a screenshot or drop files on the page, then drag the edge to resize. They are copied to an `images` folder next to your pages.
+- **Quick notes**: `Ctrl + J` opens today's page, and `Ctrl + M` does so in a small window that stays on top. Pick a shortcut under the note icon to open it from any app; SlashPad then keeps running next to the clock, and can start with Windows if you want.
 - **Drag to rearrange**: hover a line and drag its dots, or click them to duplicate, delete or turn it into something else.
 - **Tabs**: keep several pages open and drag them into order; each remembers its place and undo history, also when you switch back and forth.
 - **Pages inside pages**: nest them as deep as you like; the breadcrumb shows where you are and leads back up. Type `/page` to add a subpage with a link to it, or drag pages in the side bar to nest and reorder them.
@@ -67,6 +68,8 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 | `Ctrl + B` / `I` / `U` / `E` | Bold / italic / underline / code |
 | `Ctrl + Shift + S` | Strikethrough |
 | `Ctrl + Shift + 0` … `8` | Turn into text, heading 1–3, to-do, bullet, number, toggle, code |
+| `Ctrl + J` | Today's page |
+| `Ctrl + M` | Small window with today's page, and back; `Esc` puts it away |
 | `Tab` / `Shift + Tab` | Nest / un-nest, or the next / previous cell of a table |
 | `Shift + Enter` | Line break inside a block or cell |
 | `Ctrl + Enter` | Check a to-do, open a toggle, or leave a code block or table |
