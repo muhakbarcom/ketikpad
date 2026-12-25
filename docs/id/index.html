@@ -3,321 +3,134 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SlashPad untuk Windows: notepad native dengan gaya ngetik Notion, gratis</title>
+<title>Ketikpad untuk Windows: notepad native dengan gaya ngetik Notion, gratis</title>
 <meta name="description" content="Notepad gratis dan open-source untuk Windows dengan perintah slash, shortcut Markdown, halaman bertingkat, dan tab. Satu exe portable 700 KB, tanpa akun, catatan disimpan sebagai file .md biasa.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="SlashPad untuk Windows: notepad native dengan gaya ngetik Notion, gratis">
+<meta property="og:title" content="Ketikpad untuk Windows: notepad native dengan gaya ngetik Notion, gratis">
 <meta property="og:description" content="Perintah slash, shortcut Markdown, halaman bertingkat, dan tab dalam satu exe portable 700 KB. Catatan tetap di PC kamu sebagai file .md biasa.">
-<meta property="og:url" content="https://muhakbarcom.github.io/slash-pad/id/">
-<meta property="og:image" content="https://muhakbarcom.github.io/slash-pad/pages-light.png">
+<meta property="og:url" content="https://muhakbarcom.github.io/ketikpad/id/">
+<meta property="og:image" content="https://muhakbarcom.github.io/ketikpad/pages-light.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
-<link rel="alternate" hreflang="en" href="https://muhakbarcom.github.io/slash-pad/">
-<link rel="alternate" hreflang="id" href="https://muhakbarcom.github.io/slash-pad/id/">
-<link rel="alternate" hreflang="x-default" href="https://muhakbarcom.github.io/slash-pad/">
-<link rel="canonical" href="https://muhakbarcom.github.io/slash-pad/id/">
+<link rel="alternate" hreflang="en" href="https://muhakbarcom.github.io/ketikpad/">
+<link rel="alternate" hreflang="id" href="https://muhakbarcom.github.io/ketikpad/id/">
+<link rel="alternate" hreflang="x-default" href="https://muhakbarcom.github.io/ketikpad/">
+<link rel="canonical" href="https://muhakbarcom.github.io/ketikpad/id/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f3537'/%3E%3Cpath d='M12.2 24.3 19.8 7.7' stroke='%23fff' stroke-width='4.2' stroke-linecap='round'/%3E%3C/svg%3E">
-<style>
-:root { --bg: #ffffff; --ink: #2f2e2a; --soft: #64625d; --line: #e6e5e1; --tint: #f7f7f5; --hover: #efefec; --accent: #1f6fc4; --button: #2f2e2a; --on-button: #ffffff; --panel: #ffffff; --code: #b3302a; --faint: #8a8883; --shadow: 0 18px 50px rgba(30, 28, 22, .12); }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #191919; --ink: #e3e3e1; --soft: #a5a5a2; --line: #333332; --tint: #202020; --hover: #2c2c2b; --accent: #6bb0f3; --button: #ededeb; --on-button: #191919; --panel: #252525; --code: #f07f78; --faint: #878784; --shadow: 0 18px 50px rgba(0, 0, 0, .45); }
-}
-* { box-sizing: border-box; margin: 0; }
-html { scroll-behavior: smooth; }
-body { background: var(--bg); color: var(--ink); font: 1.0625rem/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-.wrap { width: min(1080px, 100% - 2.5rem); margin-inline: auto; }
-a { color: var(--accent); text-underline-offset: .2em; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
-h1, h2 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-weight: 700; letter-spacing: -.025em; line-height: 1.1; text-wrap: balance; }
-h1 { font-size: clamp(2.4rem, 5.4vw, 3.9rem); max-width: 16ch; }
-h2 { font-size: clamp(1.7rem, 3.2vw, 2.3rem); }
-h3 { font-size: 1.1rem; font-weight: 600; }
-p { color: var(--soft); max-width: 60ch; }
-nav { display: flex; align-items: center; justify-content: space-between; height: 64px; white-space: nowrap; }
-nav b { display: inline-flex; align-items: center; gap: .55rem; }
-nav div { display: flex; gap: 1.5rem; }
-.hero { padding: 2.75rem 0 4rem; }
-.hero > p { margin: 1.2rem 0 1.65rem; font-size: 1.15rem; max-width: 54ch; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem 1.4rem; }
-.button { display: inline-block; padding: .8rem 1.45rem; border-radius: 9px; background: var(--button); color: var(--on-button); font-weight: 600; text-decoration: none; }
-.button:hover { opacity: .88; }
-.note { font-size: .92rem; color: var(--soft); }
-.demo { position: relative; margin-top: 2.75rem; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); background: var(--bg); }
-.bar { display: flex; align-items: center; gap: .5rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); font-size: .87rem; color: var(--soft); }
-.bar span { background: var(--hover); color: var(--ink); font-weight: 600; border-radius: 6px; padding: .25rem .8rem; }
-.bar button { margin-left: auto; font: inherit; color: var(--soft); background: none; border: 0; border-radius: 6px; padding: .25rem .6rem; cursor: pointer; }
-.bar button:hover { background: var(--hover); }
-.paper { padding: 1.8rem clamp(1.1rem, 7vw, 5rem) 2.5rem; min-height: 380px; cursor: text; }
-.b { position: relative; padding: .16rem 0; min-height: 1.9rem; }
-.b > [contenteditable] { outline: none; min-height: 1.6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.b > [contenteditable]:empty::before { content: attr(data-hint); color: var(--faint); pointer-events: none; }
-.title { font-size: 2.1rem; font-weight: 700; line-height: 1.25; padding-bottom: .5rem; }
-.h1 { font-size: 1.65rem; font-weight: 650; padding-top: .7rem; } .h2 { font-size: 1.3rem; font-weight: 650; padding-top: .5rem; }
-.bullet, .num, .todo { padding-left: 1.75rem; }
-.bullet::before { content: "•"; position: absolute; left: .55rem; }
-.num::before { content: attr(data-n) "."; position: absolute; left: .3rem; }
-.todo input { position: absolute; left: .15rem; top: .58rem; width: 1rem; height: 1rem; accent-color: var(--accent); }
-.todo.done > [contenteditable] { text-decoration: line-through; color: var(--faint); }
-.quote { border-left: 3px solid var(--ink); padding-left: 1rem; margin: .25rem 0; }
-.callout { background: var(--tint); border-radius: 7px; padding: .75rem 1rem .75rem 2.8rem; margin: .3rem 0; }
-.callout::before { content: "💡"; position: absolute; left: .95rem; }
-.code { background: var(--tint); border-radius: 7px; padding: .8rem 1.1rem; margin: .3rem 0; font: .92rem/1.6 Consolas, monospace; }
-.divider { padding: .7rem 0; min-height: 0; } .divider hr { border: 0; border-top: 1px solid var(--line); }
-.menu { position: absolute; z-index: 2; width: 250px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: .35rem; }
-.menu button { display: flex; width: 100%; gap: .8rem; align-items: center; text-align: left; font: .93rem "Segoe UI", system-ui, sans-serif; color: var(--ink); background: none; border: 0; border-radius: 6px; padding: .42rem .6rem; cursor: pointer; }
-.menu button.on, .menu button:hover { background: var(--hover); }
-.menu i { font-style: normal; color: var(--soft); width: 1.6rem; text-align: center; font-weight: 600; }
-.menu small { margin-left: auto; color: var(--soft); }
-section { padding: 4.25rem 0; }
-.shade { background: var(--tint); }
-.shot { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); margin-top: 2rem; box-shadow: var(--shadow); }
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem 2.25rem; margin-top: 2.25rem; }
-.grid p { margin-top: .4rem; }
-.scroll { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; margin-top: 1.75rem; max-width: 760px; }
-th, td { text-align: left; padding: .7rem 1rem .7rem 0; border-bottom: 1px solid var(--line); }
-th { color: var(--soft); font-size: .9rem; font-weight: 600; }
-kbd, code { font: .88em Consolas, monospace; padding: .15rem .42rem; border-radius: 5px; background: var(--hover); color: var(--ink); }
-kbd { font-weight: 600; white-space: nowrap; }
-ol { padding-left: 1.5rem; display: grid; gap: 1.3rem; margin-top: 1.75rem; }
-li { padding-left: .4rem; } li::marker { font-weight: 650; }
-.questions { border-top: 1px solid var(--line); }
-.questions h2 { margin-bottom: 1.25rem; }
-details { max-width: 760px; padding: .8rem 0; }
-summary { cursor: pointer; font-weight: 600; }
-details p { padding: .5rem 0 0 1.1rem; }
-footer { padding: 2.25rem 0; border-top: 1px solid var(--line); }
-footer p { font-size: .92rem; max-width: none; }
-@media (max-width: 767px) { .grid { grid-template-columns: 1fr; } .hero { padding: 1.75rem 0 3rem; } section { padding: 3.25rem 0; } }
-@media (max-width: 479px) { nav a[href^="#"] { display: none; } nav div { gap: 1rem; } }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-</style>
+<link rel="stylesheet" href="../site.css">
 </head>
 <body>
-<nav class="wrap" aria-label="Main">
-  <b><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f3537'/%3E%3Cpath d='M12.2 24.3 19.8 7.7' stroke='%23fff' stroke-width='4.2' stroke-linecap='round'/%3E%3C/svg%3E" alt="" width="24" height="24">SlashPad</b>
-  <div>
-    <a href="../" lang="en" hreflang="en">English</a>
-    <a href="#install">Instalasi</a>
-    <a href="https://github.com/muhakbarcom/slash-pad">GitHub</a>
+<header class="hero">
+  <nav class="wrap" aria-label="Utama">
+    <b class="brand"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f3537'/%3E%3Cpath d='M12.2 24.3 19.8 7.7' stroke='%23fff' stroke-width='4.2' stroke-linecap='round'/%3E%3C/svg%3E" alt="" width="28" height="28">Ketikpad</b>
+    <div class="links"><a href="../" lang="en" hreflang="en">English</a><a href="#install">Instalasi</a><a href="https://github.com/muhakbarcom/ketikpad">GitHub</a></div>
+  </nav>
+  <div class="pitch wrap">
+    <h1><span>Notepad dengan</span> <span>gaya ngetik Notion</span></h1>
+    <p>Perintah slash, shortcut Markdown, dan blok yang bisa digeser, dalam aplikasi Windows native. Tiap halaman adalah file .md biasa.</p>
+    <div class="actions"><a class="button" href="https://github.com/muhakbarcom/ketikpad/releases/latest/download/ketikpad.exe">Unduh untuk Windows</a><a href="#try">atau coba di browser</a></div>
   </div>
-</nav>
+  <div class="window">
+    <img src="../pages-light.png" width="1500" height="1050" fetchpriority="high" alt="Ketikpad dengan tab, halaman bertingkat di sidebar, dan halaman berisi to-do, separuh bertema terang dan separuh gelap">
+    <img class="night" src="../pages-dark.png" width="1500" height="1050" alt="">
+  </div>
+</header>
 <main>
-  <div class="hero wrap">
-    <h1>Notepad dengan gaya ngetik Notion</h1>
-    <p>Perintah slash, shortcut Markdown, dan blok yang bisa digeser, dalam aplikasi Windows native sekitar 700 KB. Tanpa akun, tanpa Electron, dan tiap halaman adalah file <code>.md</code> biasa di PC kamu.</p>
-    <div class="actions">
-      <a class="button" href="https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe">Unduh untuk Windows</a>
-      <span class="note">.exe portable · sekitar 700 KB · Windows 64-bit · MIT</span>
-    </div>
-    <div class="demo" role="group" aria-label="Demo interaktif SlashPad">
-      <div class="bar"><span>Coba di sini</span><button type="button" id="reset">Ulangi</button></div>
-      <div class="paper" id="paper"><noscript>Demo ini butuh JavaScript. Tangkapan layar di bawah menunjukkan aplikasi aslinya.</noscript></div>
+  <section class="size"><div class="wrap">
+    <p>Satu file 700 KB. Dalam tes kami, aplikasi terbuka sekitar 0,2 detik dan memakai sekitar 13 MB memori.</p>
+    <p>Tanpa installer, tanpa akun, tanpa telemetri.</p>
+  </div></section>
+
+  <section class="tint" id="try"><div class="wrap try">
+    <header><h2>Ketik / lalu pilih blok</h2><p>Demo ini bisa langsung dipakai di sini. Tidak ada yang disimpan.</p></header>
+    <div class="demo" role="group" aria-label="Demo interaktif Ketikpad">
+      <button type="button" id="reset">Ulangi</button>
+      <div class="paper" id="paper"><noscript>Demo ini butuh JavaScript.</noscript></div>
       <div class="menu" id="menu" hidden></div>
     </div>
-    <p class="note" style="font-size:.92rem;margin:1rem 0 0">Ini cuma cuplikan kecil untuk halaman ini; aplikasinya bisa jauh lebih banyak.</p>
-  </div>
-
-  <section class="shade">
-    <div class="wrap">
-      <h2>Halaman di dalam halaman, berdampingan di tab</h2>
-      <p style="margin-top:1rem">Ketik <code>/page</code> untuk menambah subhalaman tepat di tempat kamu menulis. Breadcrumb membawa kembali ke atas, tab mengingat posisimu, dan halaman di sidebar bisa diseret ke urutan mana pun.</p>
-      <picture>
-        <source srcset="../pages-dark.png" media="(prefers-color-scheme: dark)">
-        <img class="shot" src="../pages-light.png" width="1500" height="1050" loading="lazy" alt="SlashPad dengan tiga tab terbuka, breadcrumb Projects / Website relaunch, halaman bertingkat di sidebar, dan halaman berisi to-do, callout, serta tautan ke subhalaman">
-      </picture>
-      <picture>
-        <source srcset="../table-dark.png" media="(prefers-color-scheme: dark)">
-        <img class="shot" src="../table-light.png" width="1500" height="1050" loading="lazy" alt="Halaman SlashPad dengan gambar perbukitan, keterangan di bawahnya, dan tabel berisi hari, rencana, dan biaya">
-      </picture>
+    <div class="marks">
+      <h3>Atau awali baris dengan</h3>
+      <dl>
+        <dt><code>#</code></dt><dd>Judul</dd>
+        <dt><code>[]</code></dt><dd>To-do</dd>
+        <dt><code>-</code></dt><dd>Daftar bullet</dd>
+        <dt><code>1.</code></dt><dd>Daftar nomor</dd>
+        <dt><code>&quot;</code></dt><dd>Kutipan</dd>
+        <dt><code>---</code></dt><dd>Garis pemisah</dd>
+      </dl>
+      <p>lalu tekan spasi. Garis pemisah langsung muncul.</p>
     </div>
-  </section>
+  </div></section>
 
-  <section class="wrap">
-    <h2>Sengaja dibuat kecil</h2>
-    <div class="grid">
-        <div><h3>Semua lewat keyboard</h3><p>Ketik <code>#</code>, <code>-</code>, <code>[]</code>, atau <code>&gt;</code> lalu spasi, dan barisnya jadi judul, daftar, to-do, atau toggle.</p></div>
-        <div><h3>File tetap milikmu</h3><p>Tiap halaman adalah file Markdown di <code>Documents\SlashPad</code>. Bisa dibuka dengan aplikasi apa pun dan dicadangkan sesukamu.</p></div>
-        <div><h3>Catatan tetap di PC kamu</h3><p>Tanpa akun, sinkronisasi, atau telemetri. SlashPad hanya online untuk mengecek versi baru ke GitHub sekali sehari, dan itu bisa dimatikan.</p></div>
-        <div><h3>Ringan di PC</h3><p>Satu exe yang dibuat dengan Rust dan Direct2D. Di pengujian kami, terbuka dalam sekitar 0,2 detik dan memakai memori sekitar 13 MB.</p></div>
-        <div><h3>Cari apa saja</h3><p><kbd>Ctrl</kbd> + <kbd>K</kbd> mencari di semua halaman, <kbd>Ctrl</kbd> + <kbd>F</kbd> mencari dan mengganti di halaman yang terbuka.</p></div>
-        <div><h3>Catatan tidak mudah hilang</h3><p>Tersimpan sambil ngetik, dengan undo per tab. Halaman yang dihapus menunggu di tempat sampah sampai kamu pulihkan.</p></div>
-        <div><h3>Tabel</h3><p>Ketik <code>/tabel</code> lalu isi dengan <kbd>Tab</kbd> dan <kbd>Enter</kbd>, atau tempel sel langsung dari spreadsheet.</p></div>
-        <div><h3>Gambar</h3><p>Tempel screenshot atau jatuhkan foto ke halaman, lalu tarik tepinya untuk mengubah ukuran. File-nya ada di sebelah halamanmu.</p></div>
-        <div><h3>Catat cepat</h3><p>Buka halaman hari ini di jendela kecil yang selalu di atas, dengan pintasan dari aplikasi mana pun kalau kamu menyalakannya.</p></div>
-        <div><h3>Update sekali klik</h3><p>Aplikasi menampilkan perubahan di versi baru, memasangnya, lalu kembali ke posisi terakhirmu.</p></div>
+  <section><div class="wrap">
+    <h2>Muat lebih dari sekadar to-do</h2>
+    <div class="cells">
+      <article class="cell"><h3>Halaman di dalam halaman</h3><p>Ketik /page untuk membuat subhalaman. Tab mengingat posisimu dan breadcrumb membawamu kembali ke atas.</p><picture class="shot"><source srcset="../pages-dark.png" media="(prefers-color-scheme: dark)"><img src="../pages-light.png" width="1500" height="1050" loading="lazy" alt="Ketikpad dengan tab, breadcrumb, dan halaman bertingkat"></picture></article>
+      <article class="cell wash"><h3>Jendela kecil untuk catat cepat</h3><p>Halaman hari ini, di atas apa pun yang sedang kamu kerjakan. Shortcut-nya bisa dipakai dari aplikasi mana pun.</p><picture class="shot"><source srcset="../small-dark.png" media="(prefers-color-scheme: dark)"><img src="../small-light.png" width="630" height="690" loading="lazy" alt="Jendela kecil berisi halaman hari ini"></picture></article>
+      <article class="cell"><h3>Pembaruan sekali klik</h3><p>Baca apa yang berubah, pasang, lalu lanjut dari tempat terakhir.</p><picture class="shot"><source srcset="../update-dark.png" media="(prefers-color-scheme: dark)"><img src="../update-light.png" width="802" height="592" loading="lazy" alt="Daftar perubahan di versi baru"></picture></article>
+      <article class="cell wash"><h3>Tabel dan gambar</h3><p>Tempel sel dari spreadsheet atau screenshot dari mana saja. Seret tepinya untuk mengubah ukuran.</p><picture class="shot"><source srcset="../cells-dark.png" media="(prefers-color-scheme: dark)"><img src="../cells-light.png" width="980" height="690" loading="lazy" alt="Halaman berisi gambar perbukitan dan tabel hari, rencana, serta biaya"></picture></article>
     </div>
-  </section>
+  </div></section>
 
-  <section class="wrap" style="padding-top:0">
-    <h2>Shortcut keyboard</h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Shortcut</th><th>Fungsi</th></tr></thead>
-      <tbody>
-        <tr><td><kbd>/</kbd></td><td>Pilih blok, subhalaman baru, atau tautan ke halaman</td></tr>
-        <tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td><td>Cari halaman, atau beri tautan pada teks yang dipilih</td></tr>
-        <tr><td><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>H</kbd></td><td>Cari / ganti di halaman</td></tr>
-        <tr><td><kbd>Ctrl</kbd> + <kbd>N</kbd></td><td>Halaman baru</td></tr>
-        <tr><td><kbd>Ctrl</kbd> + <kbd>T</kbd> / <kbd>W</kbd></td><td>Tab baru / tutup tab</td></tr>
-        <tr><td><kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></td><td>Mundur / maju</td></tr>
-        <tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd> + <kbd>Tab</kbd></td><td>Masukkan / keluarkan baris satu tingkat</td></tr>
-        <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd></td><td>Pindahkan baris</td></tr>
-        <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd></td><td>Terang / gelap</td></tr>
-      </tbody>
-    </table></div>
-    <p style="margin-top:1.25rem">Semua shortcut ada di <a href="https://github.com/muhakbarcom/slash-pad/blob/main/README.id.md">README</a>.</p>
-  </section>
+  <section class="tint"><div class="wrap files">
+    <div>
+      <h2><span>Tiap halaman adalah</span> <span>file .md biasa</span></h2>
+      <p>Semuanya ada di Documents\Ketikpad. Buka dengan editor apa pun dan cadangkan sesukamu.</p>
+      <p>Ketikpad menyimpan sambil kamu ngetik, dan halaman yang dihapus menunggu di tempat sampah. Aplikasi hanya online untuk menanyakan versi baru ke GitHub, sekali sehari, dan itu bisa dimatikan.</p>
+    </div>
+    <figure class="file"><figcaption>Documents\Ketikpad\Website relaunch.md</figcaption><pre tabindex="0"># Website relaunch
 
-  <section class="shade" id="install">
-    <div class="wrap">
-    <h2>Instalasi</h2>
+Goal: a **faster** and *simpler* site by March.
+
+## This week
+- [ ] Pick the photos
+- [x] Write the about page
+- [ ] Test on a slow phone
+
+> 💡 Launch day is **Thursday**</pre></figure>
+  </div></section>
+
+  <section class="keys"><div class="wrap">
+    <h2>Tangan tetap di keyboard</h2>
+    <dl>
+      <dt><kbd>/</kbd></dt><dd>Pilih blok, subhalaman, atau tautan</dd>
+      <dt><kbd>Ctrl</kbd><kbd>F</kbd></dt><dd>Cari di halaman</dd>
+      <dt><kbd>Ctrl</kbd><kbd>K</kbd></dt><dd>Cari halaman</dd>
+      <dt><kbd>Ctrl</kbd><kbd>H</kbd></dt><dd>Cari dan ganti</dd>
+      <dt><kbd>Ctrl</kbd><kbd>J</kbd></dt><dd>Buka halaman hari ini</dd>
+      <dt><kbd>Ctrl</kbd><kbd>T</kbd></dt><dd>Tab baru</dd>
+      <dt><kbd>Ctrl</kbd><kbd>M</kbd></dt><dd>Jendela kecil</dd>
+      <dt><kbd>Alt</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>Mundur dan maju</dd>
+    </dl>
+    <a href="https://github.com/muhakbarcom/ketikpad/blob/main/README.id.md">Semua shortcut ada di README</a>
+  </div></section>
+
+  <section class="install" id="install"><div class="wrap">
+    <div class="now"><h2><span>Selesai diunduh,</span> <span>langsung bisa</span> <span>dipakai</span></h2><a class="button" href="https://github.com/muhakbarcom/ketikpad/releases/latest/download/ketikpad.exe">Unduh untuk Windows</a></div>
     <ol>
-      <li><h3>Unduh <code>slash-pad.exe</code></h3><p>Tidak ada installer. Simpan di mana saja.</p></li>
-      <li><h3>Jalankan</h3><p>File ini belum memiliki sertifikat code-signing, jadi Windows SmartScreen mungkin muncul. Pilih <b>More info</b>, lalu <b>Run anyway</b>. Kamu juga bisa <a href="https://github.com/muhakbarcom/slash-pad">membaca kode sumbernya atau membangunnya sendiri</a>.</p></li>
-      <li><h3>Opsional: jadikan portable</h3><p>Buat folder bernama <code>data</code> di sebelah exe sebelum pertama kali dijalankan, dan halamanmu akan disimpan di sana, bukan di Documents.</p></li>
+      <li><h3>Unduh ketikpad.exe</h3><p>Tidak ada installer. Simpan filenya di mana saja. Butuh Windows <span class="nb">64-bit</span>.</p></li>
+      <li><h3>Jalankan</h3><p>File ini belum memiliki sertifikat code-signing, jadi SmartScreen mungkin muncul. Pilih <b>More info</b>, lalu <b>Run anyway</b>. Kamu juga bisa <a href="https://github.com/muhakbarcom/ketikpad">membaca kode sumbernya</a> dulu.</p></li>
+      <li><h3>Jadikan portable, kalau mau</h3><p>Buat folder bernama <code>data</code> di sebelah exe sebelum pertama kali dijalankan, dan halamanmu disimpan di sana.</p></li>
     </ol>
-    </div>
-  </section>
+  </div></section>
 
-  <section class="wrap questions" style="border-top:0">
+  <section><div class="wrap faq">
     <h2>Perlu diketahui</h2>
-    <details><summary>Apakah ini pengganti Notion?</summary><p>Untuk catatan pribadi, mungkin. SlashPad tidak punya database, sinkronisasi, atau fitur berbagi. Yang ditiru adalah gaya ngetiknya, bukan seluruh workspace-nya.</p></details>
-    <details><summary>Bisa pakai catatan yang sudah ada?</summary><p>Bisa. Tutup SlashPad, salin file <code>.md</code> kamu ke <code>Documents\SlashPad</code>, lalu buka lagi. Baris pertama file, kalau diawali <code>#</code>, menjadi judul.</p></details>
-    <details><summary>Apakah catatan saya dienkripsi?</summary><p>Tidak, semuanya file teks biasa. Simpan kata sandi dan token di password manager.</p></details>
-    <details><summary>Bagaimana cara menghapusnya?</summary><p>Matikan "Start with Windows" kalau pernah kamu nyalakan, lalu hapus <code>slash-pad.exe</code>. Halamanmu tetap ada di <code>Documents\SlashPad</code> sampai kamu menghapus folder itu sendiri.</p></details>
-  </section>
+    <div>
+      <details open><summary>Apakah ini pengganti Notion?</summary><p>Untuk catatan pribadi, mungkin. Ketikpad tidak punya database, sinkronisasi, atau fitur berbagi. Yang ditiru adalah gaya ngetiknya, bukan seluruh workspace-nya.</p></details>
+      <details><summary>Bisa pakai catatan yang sudah ada?</summary><p>Bisa. Tutup Ketikpad, salin file <code>.md</code> kamu ke <code>Documents\Ketikpad</code>, lalu buka lagi. Baris pertama file, kalau diawali <code>#</code>, menjadi judul.</p></details>
+      <details><summary>Saya memakai SlashPad. Ke mana aplikasinya?</summary><p>Aplikasinya sama, hanya namanya yang baru. Perbarui dari dalam SlashPad, dan halaman, pengaturan, serta shortcut kamu ikut terbawa.</p></details>
+      <details><summary>Apakah catatan saya dienkripsi?</summary><p>Tidak, semuanya file teks biasa. Simpan kata sandi dan token di password manager.</p></details>
+      <details><summary>Bagaimana cara menghapusnya?</summary><p>Matikan "Start with Windows" kalau pernah kamu nyalakan, lalu hapus <code>ketikpad.exe</code>. Halamanmu tetap ada di <code>Documents\Ketikpad</code> sampai kamu menghapus folder itu sendiri.</p></details>
+    </div>
+  </div></section>
 </main>
-<footer><div class="wrap">
-  <p>Dibuat dengan Rust dan Direct2D. <a href="https://github.com/muhakbarcom/slash-pad">Kode sumber</a> · <a href="https://github.com/muhakbarcom/slash-pad/issues">Laporkan masalah</a></p>
-  <p>SlashPad adalah proyek independen dan tidak berafiliasi dengan Notion Labs, Inc.</p>
-</div></footer>
-<script>
-const T = {"line": "Baris teks", "check": "Selesai", "untitled": "Tanpa judul", "hint": "Ketik '/' untuk perintah", "kinds": [["text", "Aa", "Teks", "text", ""], ["h1", "H1", "Judul 1", "h1 heading", "#"], ["h2", "H2", "Judul 2", "h2 heading", "##"], ["bullet", "•", "Daftar bullet", "bullet", "-"], ["num", "1.", "Daftar nomor", "number", "1."], ["todo", "☑", "To-do", "tugas todo", "[]"], ["quote", "❝", "Kutipan", "quote", "\""], ["callout", "💡", "Callout", "catatan", "!"], ["code", "\u003c>", "Kode", "code", "```"], ["divider", "—", "Garis pemisah", "divider", "---"]], "start": [["title", "Rencana akhir pekan"], ["text", "Silakan ngetik di halaman ini."], ["todo", "Klik kotak ini"], ["todo", "Ketik \"/\" di baris kosong lalu pilih blok"], ["bullet", "Awali baris dengan \"# \" atau \"- \""], ["callout", "Aplikasinya menyimpan sambil kamu ngetik. Halaman ini tidak."], ["text", ""]]};
-const KINDS = T.kinds, paper = document.getElementById("paper"), menu = document.getElementById("menu");
-let picks = [], sel = 0;
-const text = b => b.querySelector("[contenteditable]");
-function make(kind, content = "") {
-  const b = document.createElement("div");
-  if (kind === "divider") b.append(document.createElement("hr"));
-  else {
-    const t = document.createElement("div");
-    t.contentEditable = "true"; t.spellcheck = false; t.textContent = content;
-    t.setAttribute("role", "textbox"); t.setAttribute("aria-label", T.line);
-    b.append(t);
-  }
-  setKind(b, kind);
-  return b;
-}
-function setKind(b, kind) {
-  b.className = "b " + kind; b.dataset.kind = kind;
-  b.querySelector("input")?.remove();
-  if (kind === "todo") {
-    const c = document.createElement("input"); c.type = "checkbox"; c.setAttribute("aria-label", T.check);
-    c.onchange = () => b.classList.toggle("done", c.checked);
-    b.prepend(c);
-  }
-  if (text(b)) text(b).dataset.hint = kind === "title" ? T.untitled : kind === "text" ? "" : (KINDS.find(k => k[0] === kind) || [])[2] || "";
-}
-function number() {
-  let n = 0;
-  for (const b of paper.children) { n = b.dataset.kind === "num" ? n + 1 : 0; b.dataset.n = n; }
-}
-function put(t, at) {
-  t.focus();
-  const r = document.createRange(), node = t.firstChild;
-  if (node) r.setStart(node, Math.min(at, node.length)); else r.setStart(t, 0);
-  r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-}
-function caret(t) {
-  const s = getSelection(); if (!s.rangeCount || !t.contains(s.anchorNode)) return 0;
-  const r = document.createRange(); r.selectNodeContents(t); r.setEnd(s.anchorNode, s.anchorOffset); return r.toString().length;
-}
-function turn(b, kind, rest, at = 0) {
-  if (kind === "divider") {
-    const d = make("divider"), next = make("text", rest);
-    b.replaceWith(d); d.after(next); put(text(next), at);
-  } else { setKind(b, kind); text(b).textContent = rest; put(text(b), at); }
-  number();
-}
-const MARKS = { "# ": "h1", "## ": "h2", "- ": "bullet", "* ": "bullet", "1. ": "num", "[] ": "todo", "\" ": "quote", "! ": "callout", "```": "code", "---": "divider" };
-function showMenu(b, query) {
-  picks = KINDS.filter(k => (k[2] + " " + k[3]).toLowerCase().split(" ").some(w => w.startsWith(query.toLowerCase())));
-  sel = 0; menu.hidden = !picks.length; if (menu.hidden) return;
-  menu.replaceChildren(...picks.map((k, n) => {
-    const e = document.createElement("button"); e.type = "button"; e.tabIndex = -1; e.className = n ? "" : "on";
-    for (const [tag, v] of [["i", k[1]], ["span", k[2]], ["small", k[4]]]) { const c = document.createElement(tag); c.textContent = v; e.append(c); }
-    e.onpointerdown = ev => { ev.preventDefault(); choose(n); };
-    return e;
-  }));
-  const box = menu.parentElement.getBoundingClientRect(), r = b.getBoundingClientRect();
-  menu.style.top = r.bottom - box.top + 4 + "px"; menu.style.left = Math.min(r.left - box.left, box.width - 262) + "px";
-  menu.current = b;
-}
-function choose(n) {
-  const b = menu.current, t = text(b), s = t.textContent, at = s.slice(0, caret(t)).lastIndexOf("/");
-  const before = s.slice(0, Math.max(at, 0)), kind = picks[n][0]; menu.hidden = true;
-  if (!before.trim()) return turn(b, kind, "");
-  t.textContent = before; const next = make("text"); b.after(next); turn(next, kind, "");
-}
-paper.addEventListener("input", e => {
-  const b = e.target.closest(".b"); if (!b || e.isComposing) return;
-  const t = text(b), kind = b.dataset.kind, at = caret(t), s = t.textContent;
-  if (!s && t.firstChild) t.replaceChildren();
-  if (t.children.length) { t.textContent = s; put(t, at); }
-  if (kind === "text") {
-    const mark = Object.keys(MARKS).find(m => s.slice(0, at).replace(/\u00a0/g, " ").startsWith(m));
-    if (mark) { menu.hidden = true; return turn(b, MARKS[mark], s.slice(mark.length), at - mark.length); }
-  }
-  const slash = kind !== "code" && kind !== "title" && s.slice(0, at).match(/(?:^|\s)\/([^\s\/]*)$/);
-  if (slash) showMenu(b, slash[1]); else menu.hidden = true;
-});
-paper.addEventListener("keydown", e => {
-  const b = e.target.closest(".b"), t = b && text(b); if (!t || e.target !== t || e.isComposing) return;
-  const at = caret(t), s = t.textContent, kind = b.dataset.kind;
-  if (!menu.hidden) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault(); sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + picks.length) % picks.length;
-      [...menu.children].forEach((c, n) => c.classList.toggle("on", n === sel)); return;
-    }
-    if (e.key === "Enter") { e.preventDefault(); return choose(sel); }
-    if (e.key === "Escape") { menu.hidden = true; return; }
-  }
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    if (!s && kind !== "text" && kind !== "title") return turn(b, "text", "");
-    const next = make(["bullet", "num", "todo"].includes(kind) ? kind : "text", s.slice(at));
-    t.textContent = s.slice(0, at); b.after(next); number(); put(text(next), 0);
-  } else if (e.key === "Backspace" && at === 0 && getSelection().isCollapsed && kind !== "title") {
-    e.preventDefault();
-    if (kind !== "text") return turn(b, "text", s);
-    const p = b.previousElementSibling;
-    if (p.dataset.kind === "divider") p.remove();
-    else { const pt = text(p), n = pt.textContent.length; pt.textContent += s; b.remove(); put(pt, n); }
-    number();
-  } else if (e.key === "ArrowUp" && at === 0 || e.key === "ArrowDown" && at === s.length) {
-    let n = b; do n = e.key === "ArrowUp" ? n.previousElementSibling : n.nextElementSibling; while (n && !text(n));
-    if (n) { e.preventDefault(); put(text(n), e.key === "ArrowUp" ? 1e6 : 0); }
-  }
-});
-paper.addEventListener("paste", e => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain").replace(/\s*\n\s*/g, " ")); });
-paper.addEventListener("click", e => {
-  if (e.target !== paper) return;
-  let last = paper.lastElementChild;
-  if (last.dataset.kind !== "text" || text(last).textContent) { last.after(make("text")); last = paper.lastElementChild; }
-  put(text(last), 0);
-});
-paper.addEventListener("focusin", () => {
-  const b = document.activeElement.closest(".b");
-  for (const x of paper.querySelectorAll(".text > [contenteditable]")) x.dataset.hint = x.parentElement === b ? T.hint : "";
-});
-document.addEventListener("pointerdown", e => { if (!menu.contains(e.target)) menu.hidden = true; });
-function reset() {
-  menu.hidden = true;
-  paper.replaceChildren(...T.start.map(([k, s]) => make(k, s))); number();
-  text(paper.lastElementChild).dataset.hint = T.hint;
-}
-document.getElementById("reset").onclick = reset;
-reset();
-</script>
+<footer class="wrap">
+  <b class="brand"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f3537'/%3E%3Cpath d='M12.2 24.3 19.8 7.7' stroke='%23fff' stroke-width='4.2' stroke-linecap='round'/%3E%3C/svg%3E" alt="" width="28" height="28">Ketikpad</b>
+  <div class="links"><a href="https://github.com/muhakbarcom/ketikpad">Kode sumber</a><a href="https://github.com/muhakbarcom/ketikpad/issues">Laporkan masalah</a><a href="../" lang="en" hreflang="en">English</a></div>
+  <p>Proyek independen, tidak berafiliasi dengan Notion Labs, Inc.</p>
+</footer>
+<script type="application/json" id="words">{"line": "Baris teks", "check": "Selesai", "untitled": "Tanpa judul", "hint": "Ketik '/' untuk perintah", "kinds": [["text", "Aa", "Teks", "text", ""], ["h1", "H1", "Judul 1", "h1 heading", "#"], ["h2", "H2", "Judul 2", "h2 heading", "##"], ["bullet", "•", "Daftar bullet", "bullet", "-"], ["num", "1.", "Daftar nomor", "number", "1."], ["todo", "☑", "To-do", "tugas todo", "[]"], ["quote", "❝", "Kutipan", "quote", "\""], ["callout", "💡", "Callout", "catatan", "!"], ["code", "\u003c>", "Kode", "code", "```"], ["divider", "—", "Garis pemisah", "divider", "---"]], "start": [["title", "Rencana akhir pekan"], ["text", "Silakan ngetik di halaman ini."], ["todo", "Klik kotak ini"], ["todo", "Ketik \"/\" di baris kosong lalu pilih blok"], ["bullet", "Awali baris dengan \"# \" atau \"- \""], ["callout", "Aplikasinya menyimpan sambil kamu ngetik. Halaman ini tidak."], ["text", ""]]}</script>
+<script src="../demo.js"></script>
 </body>
 </html>
