@@ -5,9 +5,10 @@ use crate::editor::{pos, Editor, Pos};
 use crate::markdown;
 use crate::menu::{self, item, Action, Item};
 use crate::model::*;
-use crate::store::Store;
-use crate::view::{page_name, Hit, Part, Popup, Scene, SideDrop, View, HEADER_H, POPUP_ROWS, SIDEBAR_W, TABS_H};
-use std::rc::Rc;
+use crate::store::{Store, Trashed};
+use crate::update::{self, State, Updater};
+use crate::view::{page_name, Find, Hit, Panel, Part, Popup, Scene, SideDrop, View, POPUP_ROWS, SIDEBAR_W, TABS_H};
+use std::{rc::Rc, time::SystemTime};
 use windows::{
     core::{w, Result, PCWSTR},
     Win32::{
@@ -36,6 +37,10 @@ enum Menu {
     Move(usize),
     /// Pick a page to link to at the caret.
     Link,
+    /// Type an address for the selected text to link to.
+    Url,
+    /// Look through deleted pages.
+    Trash,
 }
 
 /// A page as it was left, with its undo history: editor, file contents, scroll position.
@@ -93,6 +98,14 @@ pub struct App {
     pub ed: Editor,
     pub view: View,
     popup: Option<(Menu, Popup)>,
+    find: Option<Find>,
+    pub updates: Updater,
+    /// Whether the panel about versions is open, and how far it is scrolled.
+    panel: Option<f32>,
+    /// Start the newly installed exe once this one has closed.
+    pub restart: bool,
+    /// The trash as it was last listed; menu entries count within it.
+    trashed: Vec<Trashed>,
     drag: Drag,
     mouse: Option<(f32, f32)>,
     clicks: (u32, f32, f32, u32),
@@ -133,6 +146,11 @@ impl App {
             ed: Editor::new(Vec::new()),
             view: View::new(dark)?,
             popup: None,
+            find: None,
+            updates: Updater::new(hwnd),
+            panel: None,
+            restart: false,
+            trashed: Vec::new(),
             drag: Drag::None,
             mouse: None,
             clicks: (0, 0.0, 0.0, 0),
@@ -151,6 +169,14 @@ impl App {
         // Fall back to any other readable page, so one damaged file cannot lock the app.
         if !app.load(page) && !(0..app.store.pages.len()).any(|i| app.load(i)) {
             app.new_page(None, false);
+        }
+        if app.store.get("updated").is_some_and(|v| !v.is_empty()) {
+            // Greet the new version once, with what is new in it.
+            if app.store.get("updated") == Some(update::VERSION) {
+                app.updates.state = State::Updated;
+                app.panel = Some(0.0);
+            }
+            app.store.set("updated", "");
         }
         Ok(app)
     }
@@ -186,6 +212,9 @@ impl App {
         self.error = None;
         self.popup = None;
         self.goal_x = None;
+        if let Some(f) = &mut self.find {
+            f.focus = false;
+        }
         let file = self.store.pages[i].file.clone();
         self.tabs[self.tab].file = file.clone();
         self.store.set("page", file);
@@ -432,8 +461,300 @@ impl App {
         match self.store.index(file) {
             Some(i) if tab => self.open_in_new_tab(i),
             Some(i) => self.open_page(i),
-            None => self.error = Some("That page is no longer here; look in the trash folder".into()),
+            None => {
+                let file = file.to_string();
+                self.trashed = self.store.trashed();
+                match self.trashed.iter().position(|t| t.file == file) {
+                    Some(n) => self.open_deleted(n),
+                    None => self.error = Some("That page no longer exists".into()),
+                }
+            }
         }
+    }
+
+    // ------------------------------------------------------------ trash
+
+    /// Offers what can be done with a deleted page.
+    fn open_deleted(&mut self, n: usize) {
+        let title = page_name(&self.trashed[n].title);
+        let inside = with_subpages(self.trashed[n].inside);
+        let items = vec![
+            item("\u{E7A7}", &format!("Restore “{title}”"), &inside, Action::Restore(n)),
+            item("\u{E74D}", "Delete forever…", "", Action::AskPurge(Some(n))),
+        ];
+        self.open_centered(items);
+    }
+
+    fn ask_purge(&mut self, n: Option<usize>) {
+        let what = match n {
+            Some(n) => format!("Delete “{}” forever", page_name(&self.trashed[n].title)),
+            None => "Delete everything forever".into(),
+        };
+        let count = match n {
+            Some(n) => with_subpages(self.trashed[n].inside),
+            None if self.trashed.len() == 1 => "1 page".into(),
+            None => format!("{} pages", self.trashed.len()),
+        };
+        let items = vec![item("\u{E711}", "Cancel", "", Action::Cancel), item("\u{E74D}", &what, &count, Action::Purge(n))];
+        self.open_centered(items);
+    }
+
+    /// Opens a short menu where the search box would be.
+    fn open_centered(&mut self, items: Vec<Item>) {
+        let (w, h) = self.view.size;
+        self.open_menu(Menu::Page, items, ((w - 284.0) / 2.0, h * 0.14));
+    }
+
+    fn restore(&mut self, n: usize) {
+        if !self.save() {
+            return;
+        }
+        let front = self.store.pages[self.page].file.clone();
+        let restored = self.store.restore(&self.trashed, n);
+        self.page = self.store.index(&front).unwrap_or(self.page);
+        match restored {
+            Ok(file) => {
+                if let Some(i) = self.store.index(&file) {
+                    self.open_page(i);
+                }
+            }
+            Err(e) => self.error = Some(format!("Could not restore the page: {e}")),
+        }
+    }
+
+    fn purge(&mut self, n: Option<usize>) {
+        let done = self.store.purge(&self.trashed, n);
+        self.open_search(Menu::Trash);
+        if let Err(e) = done {
+            self.error = Some(format!("Could not delete everything: {e}"));
+        }
+    }
+
+    // ------------------------------------------------------------ updates
+
+    /// Looks for a new version once a day, unless that is turned off.
+    pub fn check_daily(&mut self) {
+        if self.panel.is_none() && self.store.get("updates") != Some("off") {
+            let last = self.store.get("checked").and_then(|t| t.parse().ok());
+            self.updates.check_daily(last);
+        }
+    }
+
+    /// Takes in news about a check or download.
+    pub fn updates_changed(&mut self) {
+        if self.updates.poll() {
+            self.store.set("checked", update::now());
+        }
+        // Everything is ready: save, put the new exe in place and start it.
+        if self.updates.state == State::Ready {
+            if !self.save() {
+                self.updates.state = State::Failed("Your page could not be saved, so nothing was updated".into());
+            } else if self.updates.swap() {
+                let version = self.updates.found().map_or(String::new(), |f| f.0.clone());
+                self.store.set("updated", version);
+                self.restart = true;
+                self.request = Some(Request::Close);
+            }
+        }
+    }
+
+    fn open_updates(&mut self) {
+        self.popup = None;
+        self.panel = Some(0.0);
+        if self.updates.found().is_none() {
+            self.updates.check();
+        }
+    }
+
+    /// The main button of the panel.
+    fn update_step(&mut self) {
+        if self.updates.found().is_some() {
+            self.updates.download();
+        } else {
+            self.updates.check();
+        }
+    }
+
+    fn panel(&self) -> Option<Panel> {
+        let scroll = self.panel?;
+        let mut notes = update::CHANGELOG.to_string();
+        let mut title = format!("SlashPad {}", update::VERSION);
+        let mut button = Some("Check for updates");
+        let mut progress = None;
+        if let Some((version, new)) = self.updates.found() {
+            title = format!("SlashPad {version} is available");
+            notes = new.clone();
+            button = Some("Update now");
+        }
+        let status = match &self.updates.state {
+            State::Idle => String::new(),
+            State::Checking => "Checking for updates…".into(),
+            State::Latest => "You have the latest version".into(),
+            State::Available => format!("You have {}. SlashPad restarts to finish.", update::VERSION),
+            State::Downloading(percent) => {
+                progress = Some(*percent);
+                format!("Downloading… {percent}%")
+            }
+            State::Ready => "Restarting…".into(),
+            State::Failed(e) => {
+                button = Some("Try again");
+                e.clone()
+            }
+            State::Updated => "Updated. Here is what is new.".into(),
+        };
+        if self.updates.busy() {
+            button = None;
+        }
+        // The heading of the file itself says nothing here.
+        let page = markdown::from_page(&format!("# \n\n{}", notes.trim_start_matches("# Changelog")));
+        let small = |b: Rc<Block>| {
+            let mut b = Rc::unwrap_or_clone(b);
+            if matches!(b.kind, Kind::H1 | Kind::H2) {
+                b.kind = Kind::H3;
+            }
+            Rc::new(b)
+        };
+        Some(Panel {
+            title,
+            status,
+            bad: matches!(self.updates.state, State::Failed(_)),
+            button,
+            progress,
+            notes: page.into_iter().skip(1).filter(|b| !b.text.is_empty()).map(small).collect(),
+            scroll,
+            auto: self.store.get("updates") != Some("off"),
+        })
+    }
+
+    fn scroll_panel(&mut self, by: f32) {
+        if let Some(at) = &mut self.panel {
+            *at = (*at + by).clamp(0.0, self.view.panel_max());
+        }
+    }
+
+    // ------------------------------------------------------------ find and replace
+
+    fn finding(&self) -> bool {
+        self.find.as_ref().is_some_and(|f| f.focus)
+    }
+
+    fn open_find(&mut self, more: bool) {
+        let picked = self.ed.selection().filter(|(a, z)| a.b == z.b && !self.finding());
+        let picked = picked.map(|(a, z)| self.ed.block(a.b).text[a.c..z.c].iter().map(|c| c.c).collect::<String>());
+        let f = self.find.get_or_insert_default();
+        if let Some(text) = picked.filter(|t| !t.contains('\n')) {
+            f.query = text;
+        }
+        f.more |= more;
+        (f.focus, f.in_with, f.all) = (true, false, true);
+        self.view.bar = f.height();
+    }
+
+    fn close_find(&mut self) {
+        self.find = None;
+        self.view.bar = 0.0;
+    }
+
+    fn found(&self) -> Vec<(usize, usize, usize)> {
+        self.find.as_ref().map_or(Vec::new(), |f| self.ed.find(&f.query))
+    }
+
+    fn show_found(&mut self, (i, a, z): (usize, usize, usize)) {
+        self.ed.show(pos(i, a), pos(i, z));
+        self.goal_x = None;
+        self.view.layout(&self.ed, self.sidebar);
+        self.view.center(self.ed.caret);
+    }
+
+    /// Follows the search text while it is being typed, from where the last match began.
+    fn find_changed(&mut self) {
+        let from = self.ed.caret.min(self.ed.anchor);
+        let found = self.found();
+        match found.iter().find(|h| pos(h.0, h.1) >= from).or(found.first()) {
+            Some(&hit) => self.show_found(hit),
+            None => self.ed.move_to(from, false),
+        }
+    }
+
+    /// Goes to the next match or the one before, around the ends of the page.
+    fn find_step(&mut self, back: bool) {
+        let (a, z) = (self.ed.caret.min(self.ed.anchor), self.ed.caret.max(self.ed.anchor));
+        let found = self.found();
+        let hit = if back {
+            found.iter().rev().find(|h| pos(h.0, h.2) <= a).or(found.last())
+        } else {
+            found.iter().find(|h| pos(h.0, h.1) >= z).or(found.first())
+        };
+        if let Some(&hit) = hit {
+            self.show_found(hit);
+        }
+    }
+
+    fn replace(&mut self, all: bool) {
+        let Some(with) = self.find.as_ref().map(|f| f.with.clone()) else { return };
+        let found = self.found();
+        if all {
+            self.ed.replace(&found, &with);
+            return self.after_edit();
+        }
+        let here = self.ed.selection();
+        if let Some(&hit) = found.iter().find(|h| here == Some((pos(h.0, h.1), pos(h.0, h.2)))) {
+            self.ed.replace(&[hit], &with);
+            self.after_edit();
+        }
+        self.find_step(false);
+    }
+
+    /// Changes the text field of the find bar that is in use.
+    fn find_edit(&mut self, change: impl FnOnce(&mut String)) {
+        let Some(f) = &mut self.find else { return };
+        if f.all {
+            f.field().clear();
+            f.all = false;
+        }
+        change(f.field());
+        if !f.in_with {
+            self.find_changed();
+        }
+    }
+
+    fn find_key(&mut self, key: VIRTUAL_KEY, m: Mods) -> bool {
+        let ctrl = m.ctrl && !m.alt;
+        let Some(f) = &mut self.find else { return false };
+        match key {
+            VK_ESCAPE => self.close_find(),
+            VK_RETURN if f.in_with => self.replace(false),
+            VK_RETURN | VK_F3 => self.find_step(m.shift),
+            VK_TAB if !ctrl => {
+                f.in_with = f.more && !f.in_with;
+                f.all = true;
+            }
+            VK_BACK => {
+                let whole = f.all || ctrl;
+                self.find_edit(|t| t.truncate(if whole { 0 } else { t.char_indices().last().map_or(0, |c| c.0) }));
+            }
+            VK_DELETE if f.all => self.find_edit(|_| {}),
+            VK_LEFT | VK_RIGHT if m.alt && !m.ctrl => return self.edit_key(key, m),
+            VK_LEFT | VK_RIGHT | VK_HOME | VK_END => f.all = false,
+            VK_A if ctrl => f.all = true,
+            VK_V if ctrl => {
+                if let Some(text) = self.clipboard_line() {
+                    self.find_edit(|t| t.push_str(&text));
+                }
+            }
+            VK_K if ctrl => self.open_search(Menu::Search { tab: false }),
+            // These would change the page behind the field.
+            VK_B | VK_C | VK_D | VK_E | VK_I | VK_U | VK_X if ctrl => {}
+            _ if ctrl && m.shift && ((VK_0.0..=VK_8.0).contains(&key.0) || key == VK_S) => {}
+            _ if ctrl && !matches!(key, VK_UP | VK_DOWN | VK_DELETE | VK_PRIOR | VK_NEXT) => return self.edit_key(key, m),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Clipboard text for a field that holds a single line.
+    fn clipboard_line(&self) -> Option<String> {
+        clipboard::read(self.hwnd).map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 
     /// Subpages of the open page that its text does not link to.
@@ -521,9 +842,10 @@ impl App {
         let parent = self.store.parent(i).map(|p| self.store.pages[p].file.clone());
         let files: Vec<String> = self.store.subtree(i).iter().map(|&k| self.store.pages[k].file.clone()).collect();
         let mut error = None;
+        let now = SystemTime::now();
         // Innermost first, so a failure halfway never leaves subpages without their page.
         for file in files.iter().rev() {
-            if let Err(e) = self.store.index(file).map_or(Ok(()), |k| self.store.trash(k)) {
+            if let Err(e) = self.store.index(file).map_or(Ok(()), |k| self.store.trash(k, now)) {
                 error = Some(format!("Could not delete the page: {e}"));
                 break;
             }
@@ -571,10 +893,17 @@ impl App {
             Menu::Search { tab: true } => "Open in a new tab…",
             Menu::Move(_) => "Move to…",
             Menu::Link => "Link to page…",
+            Menu::Url => "Paste or type a web address…",
+            Menu::Trash => "Search deleted pages…",
             _ => "",
         };
+        let empty = match menu {
+            Menu::Url => "An address looks like example.com",
+            Menu::Trash => "No deleted pages here",
+            _ => "No pages found",
+        };
         let search = (!prompt.is_empty()).then(String::new);
-        self.popup = Some((menu, Popup { items, sel: 0, scroll: 0, anchor, search, prompt }));
+        self.popup = Some((menu, Popup { items, sel: 0, scroll: 0, anchor, search, prompt, empty }));
     }
 
     fn caret_anchor(&mut self) -> (f32, f32) {
@@ -597,6 +926,13 @@ impl App {
         let (menu, query) = (*menu, p.search.clone().unwrap_or_default());
         let query = query.trim();
         let mut items = Vec::new();
+        if matches!(menu, Menu::Url | Menu::Trash) {
+            let items = if menu == Menu::Url { self.link_items(query) } else { self.trash_items(query) };
+            if let Some((_, p)) = &mut self.popup {
+                (p.items, p.sel, p.scroll) = (items, 0, 0);
+            }
+            return;
+        }
         let found = self.store.search(query).into_iter().map(|(i, line)| {
             // Without a matching line to show, say where the page lives.
             let path = self.store.path(i);
@@ -625,6 +961,42 @@ impl App {
         if let Some((_, p)) = &mut self.popup {
             (p.items, p.sel, p.scroll) = (items, 0, 0);
         }
+    }
+
+    fn link_items(&self, query: &str) -> Vec<Item> {
+        let mut items = Vec::new();
+        if let Some(url) = web_address(query) {
+            items.push(item("\u{E71B}", "Link to", &url, Action::SetLink));
+        } else if let Some(url) = self.ed.selected_link().filter(|_| query.is_empty()) {
+            items.push(item("\u{E8A7}", "Open link", &url, Action::OpenLink));
+            items.push(item("\u{E711}", "Remove link", "", Action::Unlink));
+        }
+        items
+    }
+
+    fn trash_items(&mut self, query: &str) -> Vec<Item> {
+        self.trashed = self.store.trashed();
+        let q = query.to_lowercase();
+        let mut items = Vec::new();
+        for (n, t) in self.trashed.iter().enumerate() {
+            let named = !t.title.is_empty() && t.title.to_lowercase().contains(&q);
+            let mut hint = [ago(t.when), with_subpages(t.inside)].join(" ").trim().to_string();
+            if !named {
+                // Tell pages apart by their text when the name does not help.
+                let blocks = self.store.read_trashed(&t.file).map(|s| markdown::from_page(&s)).unwrap_or_default();
+                let mut lines = blocks.iter().skip(1).map(|b| b.plain().replace('\n', " ")).filter(|l| !l.trim().is_empty());
+                match lines.find(|l| l.to_lowercase().contains(&q)) {
+                    Some(line) => hint = line,
+                    None if q.is_empty() => {}
+                    None => continue,
+                }
+            }
+            items.push(item("\u{E7C3}", page_name(&t.title), &hint, Action::Deleted(n)));
+        }
+        if query.is_empty() && !items.is_empty() {
+            items.push(item("\u{E74D}", "Empty the trash…", "", Action::AskPurge(None)));
+        }
+        items
     }
 
     fn open_block_menu(&mut self, i: usize, anchor: (f32, f32)) {
@@ -709,6 +1081,20 @@ impl App {
                     self.open_search(Menu::Move(i));
                 }
             }
+            (Menu::Url, Action::SetLink) => {
+                let url = p.search.as_deref().and_then(web_address);
+                self.ed.set_link(url.as_deref());
+            }
+            (Menu::Url, Action::Unlink) => self.ed.set_link(None),
+            (Menu::Url, Action::OpenLink) => {
+                if let Some(url) = self.ed.selected_link() {
+                    shell_open(&url);
+                }
+            }
+            (_, Action::Deleted(n)) => self.open_deleted(n),
+            (_, Action::Restore(n)) => self.restore(n),
+            (_, Action::AskPurge(n)) => self.ask_purge(n),
+            (_, Action::Purge(n)) => self.purge(n),
             (_, Action::Subpage(i)) => self.new_page(Some(i), false),
             (_, Action::OpenInTab(i)) => self.open_in_new_tab(i),
             (_, Action::NewPage) => {
@@ -726,7 +1112,7 @@ impl App {
     // ------------------------------------------------------------ keyboard
 
     pub fn on_char(&mut self, c: char) {
-        if c.is_control() {
+        if c.is_control() || self.panel.is_some() {
             return;
         }
         self.caret_on = true;
@@ -738,6 +1124,9 @@ impl App {
             }
             Some((Menu::Block(_) | Menu::Page, _)) => self.popup = None,
             _ => {}
+        }
+        if self.finding() {
+            return self.find_edit(|t| t.push(c));
         }
         self.ed.type_char(c);
         let at = self.ed.caret;
@@ -771,6 +1160,18 @@ impl App {
             self.drag = Drag::None;
             return true;
         }
+        if self.panel.is_some() {
+            match key {
+                VK_ESCAPE => self.panel = None,
+                VK_RETURN => self.update_step(),
+                VK_UP => self.scroll_panel(-50.0),
+                VK_DOWN => self.scroll_panel(50.0),
+                VK_PRIOR => self.scroll_panel(-300.0),
+                VK_NEXT => self.scroll_panel(300.0),
+                _ => return false,
+            }
+            return true;
+        }
         if self.popup.is_some() {
             match key {
                 VK_ESCAPE => self.popup = None,
@@ -791,6 +1192,12 @@ impl App {
                     }
                     self.update_search();
                 }
+                VK_V if self.searching() && m.ctrl && !m.alt => {
+                    if let (Some(text), Some((_, Popup { search: Some(q), .. }))) = (self.clipboard_line(), &mut self.popup) {
+                        q.push_str(&text);
+                        self.update_search();
+                    }
+                }
                 VK_SHIFT | VK_CONTROL | VK_MENU => {}
                 _ if self.searching() => return false,
                 _ => {
@@ -800,6 +1207,9 @@ impl App {
                 }
             }
             return true;
+        }
+        if self.finding() {
+            return self.find_key(key, m);
         }
         self.edit_key(key, m)
     }
@@ -866,7 +1276,16 @@ impl App {
             VK_BACK => self.ed.backspace(ctrl),
             VK_DELETE => self.ed.delete(ctrl),
             VK_TAB if !m.alt && !ctrl => self.ed.indent(m.shift),
+            VK_ESCAPE if self.find.is_some() => self.close_find(),
             VK_ESCAPE => self.ed.move_to(caret, false),
+            VK_F3 => {
+                if self.find.is_some() {
+                    self.find_step(m.shift);
+                } else {
+                    self.open_find(false);
+                }
+                return true;
+            }
             _ if ctrl => return self.shortcut(key, m.shift),
             _ => return false,
         }
@@ -913,6 +1332,17 @@ impl App {
             VK_V => self.paste(shift),
             VK_D => self.ed.duplicate(self.ed.caret.b),
             VK_N => self.new_page(None, false),
+            VK_F | VK_H => {
+                self.open_find(key == VK_H);
+                return true;
+            }
+            VK_K if self.ed.can_link() => self.open_search(Menu::Url),
+            VK_K if self.ed.selection().is_none() && self.ed.typing_link() != 0 => {
+                if let Some((a, z, _)) = self.ed.link_around(self.ed.caret) {
+                    self.ed.select(a, z);
+                    self.open_search(Menu::Url);
+                }
+            }
             VK_K | VK_P => self.open_search(Menu::Search { tab: false }),
             VK_T => self.open_search(Menu::Search { tab: true }),
             // These leave the scroll position of the tab they bring up alone.
@@ -945,12 +1375,16 @@ impl App {
         true
     }
 
+    fn selected(&self) -> Blocks {
+        self.ed.copy().into_iter().map(Rc::new).collect()
+    }
+
     fn copy(&mut self) {
         let blocks = self.ed.copy();
         if blocks.is_empty() {
             return;
         }
-        let shared: Blocks = blocks.iter().cloned().map(Rc::new).collect();
+        let shared = self.selected();
         let text = markdown::to_clipboard(&shared);
         if clipboard::write(self.hwnd, &text) {
             self.copied = Some((text, blocks));
@@ -968,10 +1402,19 @@ impl App {
     pub fn paste_text(&mut self, text: &str, plain: bool) {
         let ours = self.copied.as_ref().filter(|(t, _)| t == text && !plain);
         let raw = matches!(self.ed.block(self.ed.caret.b).kind, Kind::Code | Kind::Title);
-        if let Some((_, blocks)) = ours {
+        let url = text.trim();
+        if !plain && is_url(url) && self.ed.can_link() && !is_url(&markdown::to_clipboard(&self.selected())) {
+            // An address pasted over some words makes them a link.
+            self.ed.set_link(Some(url));
+        } else if let Some((_, blocks)) = ours {
             self.ed.paste(blocks.clone());
         } else if raw || !text.trim_end().contains('\n') {
-            self.ed.insert_text(if raw { text } else { text.trim_end_matches('\n') });
+            let line = text.trim_end_matches('\n');
+            if !raw && !plain && line.contains("](http") {
+                self.ed.paste(vec![markdown::from_line(line)]);
+            } else {
+                self.ed.insert_text(if raw { text } else { line });
+            }
         } else if plain {
             self.ed.paste(text.lines().map(|l| Block::new(Kind::Text, 0, l)).collect());
         } else {
@@ -993,7 +1436,7 @@ impl App {
         }
         match &mut self.drag {
             Drag::Text => {
-                if y < HEADER_H + 10.0 {
+                if y < self.view.top() + 10.0 {
                     self.view.scroll_by(-14.0);
                 } else if y > self.view.size.1 - 16.0 {
                     self.view.scroll_by(14.0);
@@ -1039,7 +1482,45 @@ impl App {
             self.popup = None;
             return;
         }
+        if self.panel.is_some() {
+            match hit {
+                Some(Hit::UpdateNow) => self.update_step(),
+                Some(Hit::AutoCheck) => {
+                    let on = self.store.get("updates") == Some("off");
+                    self.store.set("updates", if on { "on" } else { "off" });
+                }
+                Some(Hit::Releases) => shell_open("https://github.com/muhakbarcom/slash-pad/releases/latest"),
+                Some(Hit::Chrome) if self.view.in_panel(x, y) => {}
+                _ => self.panel = None,
+            }
+            return;
+        }
+        if let Some(f) = &mut self.find {
+            f.focus = match hit {
+                Some(Hit::FindField(_) | Hit::FindStep(_) | Hit::FindMore | Hit::Replace(_)) => true,
+                Some(Hit::Chrome) => f.focus,
+                _ => false,
+            };
+        }
         match hit {
+            Some(Hit::FindField(with)) => {
+                if let Some(f) = &mut self.find {
+                    (f.in_with, f.all) = (with, n > 1);
+                }
+            }
+            Some(Hit::FindStep(back)) => self.find_step(back),
+            Some(Hit::FindMore) => {
+                if let Some(f) = &mut self.find {
+                    f.more = !f.more;
+                    (f.in_with, f.all) = (f.more, true);
+                    self.view.bar = f.height();
+                }
+            }
+            Some(Hit::FindClose) => self.close_find(),
+            Some(Hit::Replace(all)) => self.replace(all),
+            Some(Hit::MakeLink) => self.open_search(Menu::Url),
+            Some(Hit::Updates) => self.open_updates(),
+            Some(Hit::Trash) => self.open_search(Menu::Trash),
             Some(Hit::PopupRow(i)) => {
                 self.popup_run(i);
                 self.after_edit();
@@ -1069,11 +1550,7 @@ impl App {
                 self.open_menu(Menu::Page, items.collect(), (x, y));
             }
             Some(Hit::PageMenu(i)) => {
-                let inside = match self.store.subtree(i).len() - 1 {
-                    0 => String::new(),
-                    1 => "with 1 subpage".into(),
-                    n => format!("with {n} subpages"),
-                };
+                let inside = with_subpages(self.store.subtree(i).len() - 1);
                 let items = vec![
                     item("\u{E710}", "Add subpage", "", Action::Subpage(i)),
                     item("\u{E8A7}", "Open in new tab", "Ctrl+click", Action::OpenInTab(i)),
@@ -1104,6 +1581,8 @@ impl App {
                 }
                 self.on_char('/');
             }
+            // These are only there while the panel is, which is handled above.
+            Some(Hit::UpdateNow | Hit::AutoCheck | Hit::Releases | Hit::PanelClose) => {}
             None => self.click_text(x, y, m, n),
         }
     }
@@ -1111,13 +1590,14 @@ impl App {
     /// The two extra buttons on the side of many mice.
     pub fn on_side_button(&mut self, back: bool) {
         self.popup = None;
+        self.panel = None;
         self.go(back);
     }
 
     /// Closes a tab, or opens a page in a new one, as in web browsers.
     pub fn on_middle_click(&mut self, x: f32, y: f32) {
         match self.view.hit(x, y) {
-            _ if self.popup.is_some() => {}
+            _ if self.popup.is_some() || self.panel.is_some() => {}
             Some(Hit::Tab(n) | Hit::CloseTab(n)) => self.close_tab(n),
             Some(Hit::Page(i) | Hit::Crumb(i) | Hit::Child(i)) => self.open_in_new_tab(i),
             Some(Hit::Link(b)) => self.follow_link(b, true),
@@ -1142,9 +1622,7 @@ impl App {
         }
         let p = self.view.text_at(x, y);
         if m.ctrl {
-            let text = &self.ed.block(p.b).text;
-            if let Some((a, z)) = find_urls(text).into_iter().find(|&(a, z)| (a..=z).contains(&p.c)) {
-                let url: String = text[a..z].iter().map(|c| c.c).collect();
+            if let Some((_, _, url)) = self.ed.link_around(p) {
                 return shell_open(&url);
             }
         }
@@ -1184,7 +1662,9 @@ impl App {
     }
 
     pub fn on_wheel(&mut self, x: f32, notches: f32) {
-        if let Some((_, p)) = &mut self.popup {
+        if self.panel.is_some() {
+            self.scroll_panel(-notches * 60.0);
+        } else if let Some((_, p)) = &mut self.popup {
             let max = p.items.len().saturating_sub(POPUP_ROWS);
             p.scroll = (p.scroll as f32 - notches * 2.0).round().clamp(0.0, max as f32) as usize;
         } else if self.sidebar && x < SIDEBAR_W {
@@ -1197,7 +1677,7 @@ impl App {
 
     /// Whether this point should behave like a title bar: drag, double click, snap.
     pub fn is_title_bar(&self, x: f32, y: f32) -> bool {
-        y < TABS_H && self.popup.is_none() && self.drag == Drag::None && self.view.hit(x, y) == Some(Hit::Chrome)
+        y < TABS_H && self.popup.is_none() && self.panel.is_none() && self.drag == Drag::None && self.view.hit(x, y) == Some(Hit::Chrome)
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -1207,8 +1687,9 @@ impl App {
             (Drag::Block { .. }, _) => Cursor::Hand,
             (Drag::Tab { .. } | Drag::Page { moved: true, .. }, _) => Cursor::Arrow,
             (_, Some(Hit::Chrome | Hit::Minimize | Hit::Maximize | Hit::Close)) => Cursor::Arrow,
+            (_, Some(Hit::FindField(_))) => Cursor::Text,
             (_, Some(_)) => Cursor::Hand,
-            _ if self.popup.is_some() => Cursor::Arrow,
+            _ if self.popup.is_some() || self.panel.is_some() => Cursor::Arrow,
             _ => Cursor::Text,
         }
     }
@@ -1246,12 +1727,15 @@ impl App {
         self.view.children = children.len();
         self.view.layout(&self.ed, self.sidebar);
         let tree = self.store.tree();
+        let found = self.found();
+        let finding = self.finding();
         self.side_scroll = self.side_scroll.min(self.view.side_scroll_max(tree.len()));
         let tabs: Vec<usize> = self.tabs.iter().map(|t| self.store.index(&t.file).unwrap_or(self.page)).collect();
         let drop = match self.drag {
             Drag::Block { i, gap: Some(g), .. } => Some((i, g)),
             _ => None,
         };
+        let panel = self.panel();
         let scene = Scene {
             ed: &self.ed,
             store: &self.store,
@@ -1263,6 +1747,13 @@ impl App {
             back: self.can_go(true),
             forward: self.can_go(false),
             popup: self.popup.as_ref().map(|p| &p.1),
+            panel: panel.as_ref(),
+            newer: self.updates.found().is_some(),
+            find: self.find.as_ref(),
+            found: &found,
+            can_link: self.ed.can_link(),
+            blink: self.caret_on && self.focused,
+            idle: self.drag == Drag::None,
             mouse: self.mouse,
             drop,
             page_drag: match self.drag {
@@ -1270,14 +1761,30 @@ impl App {
                 _ => None,
             },
             children: &children,
-            caret: self.caret_on && self.focused && !self.searching(),
-            toolbar: self.ed.selection().is_some() && self.drag == Drag::None && self.popup.is_none(),
+            caret: self.caret_on && self.focused && !self.searching() && !finding && panel.is_none(),
+            toolbar: self.ed.selection().is_some() && self.drag == Drag::None && self.popup.is_none() && panel.is_none() && !finding,
             sidebar: self.sidebar,
             maximized: self.maximized,
             side_scroll: self.side_scroll,
             error: self.error.as_deref(),
         };
         self.view.paint(&scene)
+    }
+}
+
+fn with_subpages(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => "with 1 subpage".into(),
+        n => format!("with {n} subpages"),
+    }
+}
+
+fn ago(when: SystemTime) -> String {
+    match when.elapsed().map_or(0, |t| t.as_secs() / 86_400) {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        n => format!("{n} days ago"),
     }
 }
 

@@ -2,7 +2,7 @@
 
 **English** · [Bahasa Indonesia](README.id.md)
 
-A free, open-source notepad for Windows that types like Notion: slash commands, Markdown shortcuts, and blocks you can drag. One portable `.exe` of about **420 KB**, no installer, no account, no Electron. Built natively with Rust and Direct2D.
+A free, open-source notepad for Windows that types like Notion: slash commands, Markdown shortcuts, and blocks you can drag. One portable `.exe` of about **600 KB**, no installer, no account, no Electron. Built natively with Rust and Direct2D.
 
 **[Download for Windows](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe)** · [Website](https://muhakbarcom.github.io/slash-pad/)
 
@@ -17,8 +17,12 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 - **Tabs**: keep several pages open and drag them into order; each remembers its place and undo history, also when you switch back and forth.
 - **Pages inside pages**: nest them as deep as you like; the breadcrumb shows where you are and leads back up. Type `/page` to add a subpage with a link to it, or drag pages in the side bar to nest and reorder them.
 - **Pages with instant search**: `Ctrl + K` looks through titles and contents.
+- **Find and replace**: `Ctrl + F` marks every match in the page, also inside closed toggles; `Ctrl + H` replaces one or all, and formatting stays.
+- **Links with a title**: select some words and press `Ctrl + K`, paste an address over them, or type `[text](https://…)`.
+- **Trash**: deleted pages wait there until you restore them, together with their subpages, or delete them for good.
 - **Light and dark**: follows Windows until you choose.
-- **Your files stay yours**: every page is a plain `.md` file, saved as you type. Nothing is sent anywhere. Deleted pages move to a `trash` folder.
+- **Updates in one click**: the app tells you about a new version, shows what changed and installs it.
+- **Your files stay yours**: every page is a plain `.md` file, saved as you type, and never leaves your PC. The app only goes online to look for updates.
 
 | The slash menu | Blocks in the dark theme |
 | --- | --- |
@@ -28,6 +32,7 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 
 1. Download [`slash-pad.exe`](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe) and run it. The file is not code-signed, so Windows SmartScreen may appear: choose **More info** → **Run anyway**.
 2. Pages are kept in `Documents\SlashPad`. To carry them along with the app instead, create a folder named `data` next to `slash-pad.exe` before starting it.
+3. From version 0.2.0 on, the app updates itself: use the button at the bottom of the side bar. It asks GitHub for a newer version once a day, which you can turn off there. See the [changelog](CHANGELOG.md).
 
 ## Typing shortcuts
 
@@ -47,7 +52,9 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl + K` | Find a page |
+| `Ctrl + K` | Find a page, or link the selected text |
+| `Ctrl + F` / `H` | Find / replace in the page |
+| `F3` / `Shift + F3` | Next / previous match |
 | `Ctrl + N` | New page |
 | `Ctrl + T` / `W` | New tab / close tab |
 | `Ctrl + Tab`, `Ctrl + 1` … `9` | Switch tabs |

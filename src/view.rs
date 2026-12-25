@@ -17,6 +17,8 @@ pub const TABS_H: f32 = 44.0;
 /// Tabs plus the row with the breadcrumb.
 pub const HEADER_H: f32 = TABS_H + 38.0;
 pub const POPUP_ROWS: usize = 9;
+/// Height of each row of the find bar.
+const FIND_H: f32 = 42.0;
 const PAGE_W: f32 = 708.0;
 const INDENT_W: f32 = 26.0;
 const POPUP_ROW_H: f32 = 34.0;
@@ -42,6 +44,8 @@ pub struct Theme {
     code_text: Color,
     accent: Color,
     selection: Color,
+    /// Behind the text found by the search in the page.
+    found: Color,
 }
 
 pub const LIGHT: Theme = Theme {
@@ -58,6 +62,7 @@ pub const LIGHT: Theme = Theme {
     code_text: Color::hex(0xC7362F, 1.0),
     accent: Color::hex(0x2383E2, 1.0),
     selection: Color::hex(0x2383E2, 0.25),
+    found: Color::hex(0xFFC400, 0.35),
 };
 
 pub const DARK: Theme = Theme {
@@ -74,6 +79,7 @@ pub const DARK: Theme = Theme {
     code_text: Color::hex(0xF07F78, 1.0),
     accent: Color::hex(0x3B94EA, 1.0),
     selection: Color::hex(0x2383E2, 0.42),
+    found: Color::hex(0xFFC400, 0.28),
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +105,13 @@ pub enum Hit {
     Search,
     Theme,
     Folder,
+    Trash,
+    /// The panel about versions, and what can be pressed in it.
+    Updates,
+    UpdateNow,
+    AutoCheck,
+    Releases,
+    PanelClose,
     Sidebar,
     Minimize,
     Maximize,
@@ -110,6 +123,57 @@ pub enum Hit {
     Flip(usize),
     PopupRow(usize),
     Style(u8),
+    /// Turn the selected text into a link.
+    MakeLink,
+    /// A text field of the find bar; `true` is the one for the replacement.
+    FindField(bool),
+    /// Next match, or the previous one.
+    FindStep(bool),
+    /// Show or hide the replacement row.
+    FindMore,
+    FindClose,
+    /// Replace this match, or every one.
+    Replace(bool),
+}
+
+/// The panel about this version, newer ones, and what changed.
+pub struct Panel {
+    pub title: String,
+    pub status: String,
+    /// The status is a problem.
+    pub bad: bool,
+    /// What the main button says, if there is anything to do.
+    pub button: Option<&'static str>,
+    /// How far a download is, in percent.
+    pub progress: Option<u32>,
+    pub notes: Blocks,
+    pub scroll: f32,
+    /// Whether the app checks by itself.
+    pub auto: bool,
+}
+
+/// Finding and replacing inside the open page.
+#[derive(Default)]
+pub struct Find {
+    pub query: String,
+    pub with: String,
+    /// Whether the row for the replacement shows.
+    pub more: bool,
+    /// Whether typing goes to the bar instead of the page, and to which of its fields.
+    pub focus: bool,
+    pub in_with: bool,
+    /// The whole field is selected, so typing starts it afresh.
+    pub all: bool,
+}
+
+impl Find {
+    pub fn field(&mut self) -> &mut String {
+        if self.in_with { &mut self.with } else { &mut self.query }
+    }
+
+    pub fn height(&self) -> f32 {
+        if self.more { FIND_H * 2.0 } else { FIND_H }
+    }
 }
 
 /// A list of commands floating over the page.
@@ -123,6 +187,8 @@ pub struct Popup {
     pub search: Option<String>,
     /// Shown in the empty search box.
     pub prompt: &'static str,
+    /// Shown when there is nothing to pick.
+    pub empty: &'static str,
 }
 
 /// Which part of a side bar row a dragged page is over.
@@ -160,6 +226,14 @@ pub struct Scene<'a> {
     pub back: bool,
     pub forward: bool,
     pub popup: Option<&'a Popup>,
+    pub panel: Option<&'a Panel>,
+    /// A newer version is waiting to be installed.
+    pub newer: bool,
+    pub find: Option<&'a Find>,
+    /// What the find bar has found.
+    pub found: &'a [(usize, usize, usize)],
+    /// Whether the selected text can become a link.
+    pub can_link: bool,
     pub mouse: Option<(f32, f32)>,
     /// Block being dragged and the gap it would land in, as a visible-row index.
     pub drop: Option<(usize, usize)>,
@@ -168,7 +242,11 @@ pub struct Scene<'a> {
     /// Subpages the text does not link to.
     pub children: &'a [usize],
     pub caret: bool,
+    /// Whether a blinking caret is in its visible half.
+    pub blink: bool,
     pub toolbar: bool,
+    /// No mouse button is doing anything.
+    pub idle: bool,
     pub sidebar: bool,
     pub maximized: bool,
     pub side_scroll: f32,
@@ -297,6 +375,10 @@ pub struct View {
     page_h: f32,
     /// How many subpages to leave room for below the text.
     pub children: usize,
+    panel_max: f32,
+    panel_area: Rect,
+    /// Height of the find bar, which pushes the page down.
+    pub bar: f32,
     /// Window size in device-independent pixels.
     pub size: (f32, f32),
     pixels: (i32, i32, f32),
@@ -341,6 +423,9 @@ impl View {
             scroll: 0.0,
             page_h: 0.0,
             children: 0,
+            panel_max: 0.0,
+            panel_area: Rect::new(0.0, 0.0, 0.0, 0.0),
+            bar: 0.0,
             size: (0.0, 0.0),
             pixels: (0, 0, 1.0),
         })
@@ -423,7 +508,7 @@ impl View {
                 }
                 a = z;
             }
-            for (a, z) in find_urls(&b.text) {
+            for (a, z, _) in links(&b.text) {
                 layout.SetUnderline(true, range(a, z))?;
                 layout.SetDrawingEffect(&self.muted_ink, range(a, z))?;
             }
@@ -457,7 +542,7 @@ impl View {
         let mut old = std::mem::take(&mut self.cache);
         self.rows.clear();
         self.numbers = numbering(&ed.blocks);
-        let mut y = HEADER_H + 36.0;
+        let mut y = self.top() + 36.0;
         for i in visible(&ed.blocks) {
             let b = &ed.blocks[i];
             let x = page_x + b.indent as f32 * INDENT_W;
@@ -508,6 +593,11 @@ impl View {
         self.scroll_by(0.0);
     }
 
+    /// Where the visible part of the page begins.
+    pub fn top(&self) -> f32 {
+        HEADER_H + self.bar
+    }
+
     pub fn scroll_by(&mut self, dy: f32) {
         self.scroll = (self.scroll + dy).min(self.page_h - self.size.1).max(0.0);
     }
@@ -526,17 +616,43 @@ impl View {
 
     pub fn reveal(&mut self, p: Pos) {
         let r = self.caret_rect(p);
-        if r.y < HEADER_H + 100.0 && r.y - self.scroll < HEADER_H + 12.0 {
+        let edge = self.top();
+        if r.y < edge + 100.0 && r.y - self.scroll < edge + 12.0 {
             // Close to the top, show the page from its very beginning.
             self.scroll = 0.0;
             return;
         }
-        let (top, bottom) = (self.scroll + HEADER_H + 12.0, self.scroll + self.size.1 - 40.0);
+        let (top, bottom) = (self.scroll + edge + 12.0, self.scroll + self.size.1 - 40.0);
         if r.y < top {
             self.scroll_by(r.y - top);
         } else if r.y + r.h > bottom {
             self.scroll_by(r.y + r.h - bottom);
         }
+    }
+
+    /// Brings `p` into view with some room around it, for jumping far.
+    pub fn center(&mut self, p: Pos) {
+        let r = self.caret_rect(p);
+        let y = r.y - self.scroll;
+        if y < self.top() + 20.0 || y + r.h > self.size.1 - 60.0 {
+            self.scroll = r.y - self.size.1 * 0.4;
+            self.scroll_by(0.0);
+        }
+    }
+
+    /// The link under a point in window coordinates: where to show its address, and the address.
+    fn link_under(&self, ed: &Editor, x: f32, y: f32) -> Option<(f32, f32, String)> {
+        let py = y + self.scroll;
+        let r = self.rows.iter().find(|r| (r.y..r.y + r.h).contains(&py))?;
+        for (a, z, url) in links(&ed.block(r.i).text) {
+            for q in r.text.rects(a, z) {
+                let area = Rect::new(r.text_x + q.x, r.text_y + q.y - self.scroll, q.w, q.h);
+                if area.contains(x, y) {
+                    return Some((area.x, area.y + area.h, url));
+                }
+            }
+        }
+        None
     }
 
     /// The text position nearest to a point in window coordinates.
@@ -608,6 +724,9 @@ impl View {
         self.paint_tabs(s);
         self.paint_crumbs(s);
         self.paint_caption(s);
+        if let Some(f) = s.find {
+            self.paint_find(f, s);
+        }
         if s.sidebar {
             self.paint_sidebar(s);
         }
@@ -622,14 +741,22 @@ impl View {
             self.canvas.panel(r, t.panel, t.line);
             self.canvas.text(&name, &self.fonts.label, Rect::new(r.x + 11.0, r.y, w - 20.0, r.h), t.text, Align::Left);
         }
+        if let Some((x, y)) = s.mouse.filter(|&(x, y)| s.idle && s.popup.is_none() && s.panel.is_none() && self.hit(x, y).is_none()) {
+            if let Some((x, y, url)) = self.link_under(s.ed, x, y) {
+                self.paint_address(&url, x, y);
+            }
+        }
         if let Some(p) = s.popup {
             self.paint_popup(p, s.mouse);
+        }
+        if let Some(p) = s.panel {
+            self.paint_panel(p, s.mouse)?;
         }
         self.canvas.end()
     }
 
     fn hovered(&self, r: Rect, s: &Scene) -> bool {
-        s.popup.is_none() && s.drop.is_none() && s.page_drag.is_none() && s.mouse.is_some_and(|(x, y)| r.contains(x, y))
+        s.popup.is_none() && s.panel.is_none() && s.drop.is_none() && s.page_drag.is_none() && s.mouse.is_some_and(|(x, y)| r.contains(x, y))
     }
 
     fn paint_page(&mut self, s: &Scene) {
@@ -724,6 +851,12 @@ impl View {
                 a = z;
             }
 
+            for &(_, a, z) in s.found.iter().filter(|f| f.0 == r.i) {
+                for q in r.text.rects(a, z) {
+                    c.fill_round(Rect::new(tx + q.x, ty + q.y + 1.0, q.w, q.h - 2.0), 2.0, t.found);
+                }
+            }
+
             if let Some((a, z)) = selection.filter(|(a, z)| (a.b..=z.b).contains(&r.i) && !b.kind.is_solid()) {
                 let from = if r.i == a.b { a.c } else { 0 };
                 let to = if r.i == z.b { z.c } else { b.text.len() };
@@ -799,9 +932,9 @@ impl View {
         }
 
         if self.page_h > self.size.1 {
-            let track = self.size.1 - HEADER_H;
+            let track = self.size.1 - self.top();
             let h = (track * self.size.1 / self.page_h).max(30.0);
-            let y = HEADER_H + (track - h) * self.scroll / (self.page_h - self.size.1);
+            let y = self.top() + (track - h) * self.scroll / (self.page_h - self.size.1);
             c.fill_round(Rect::new(self.size.0 - 9.0, y + 2.0, 5.0, h - 4.0), 2.5, t.line);
         }
         self.hits = hits;
@@ -973,6 +1106,109 @@ impl View {
         }
     }
 
+    /// The bar for finding and replacing, right below the breadcrumb.
+    fn paint_find(&mut self, f: &Find, s: &Scene) {
+        let t = self.theme();
+        let left = if s.sidebar { SIDEBAR_W } else { 0.0 };
+        let bar = Rect::new(left, HEADER_H, self.size.0 - left, f.height());
+        self.canvas.fill(bar, t.background);
+        self.canvas.fill(Rect::new(left, HEADER_H, bar.w, 1.0), t.line);
+        self.canvas.fill(Rect::new(left, bar.y + bar.h - 1.0, bar.w, 1.0), t.line);
+        self.hits.push((bar, Hit::Chrome));
+
+        let x = left + 12.0;
+        let w = (bar.w - 24.0 - 196.0).clamp(90.0, 420.0);
+        for (k, (text, hint)) in [(&f.query, "Find in page"), (&f.with, "Replace with")].into_iter().enumerate() {
+            let second = k == 1;
+            if second && !f.more {
+                break;
+            }
+            let r = Rect::new(x, bar.y + 6.0 + k as f32 * FIND_H, w, 30.0);
+            let focus = f.focus && f.in_with == second;
+            self.canvas.fill_round(r, 5.0, t.hover);
+            if focus {
+                self.canvas.stroke_round(r, 5.0, 1.5, t.accent);
+            }
+            self.hits.push((r, Hit::FindField(second)));
+            let area = Rect::new(r.x + 10.0, r.y, r.w - 20.0, r.h);
+            let wide = self.text_width(text, &self.fonts.label);
+            self.canvas.clip(area.grow(1.0));
+            // A long text shows its end, where typing goes on.
+            let shift = (wide + 2.0 - area.w).max(0.0);
+            if focus && f.all && !text.is_empty() {
+                self.canvas.fill(Rect::new(area.x - shift, r.y + 6.0, wide, 18.0), t.selection);
+            }
+            if text.is_empty() {
+                self.canvas.text(hint, &self.fonts.label, area, t.faint, Align::Left);
+            } else {
+                let all = Rect::new(area.x - shift, r.y, wide + 4.0, r.h);
+                self.canvas.text(text, &self.fonts.label, all, t.text, Align::Left);
+            }
+            if focus && !f.all && s.blink {
+                self.canvas.fill(Rect::new(area.x - shift + wide, r.y + 7.0, 1.4, 16.0), t.text);
+            }
+            self.canvas.unclip();
+        }
+
+        let mut x = x + w + 8.0;
+        let y = bar.y + 7.0;
+        let now = s.ed.selection().and_then(|(a, z)| s.found.iter().position(|&h| h == (a.b, a.c, z.c) && a.b == z.b));
+        let count = match (s.found.len(), now) {
+            _ if f.query.is_empty() => String::new(),
+            (0, _) => "No results".into(),
+            (n, Some(k)) => format!("{} of {n}", k + 1),
+            (n, None) => format!("{n} found"),
+        };
+        let color = if s.found.is_empty() { t.code_text } else { t.muted };
+        self.canvas.text(&count, &self.fonts.small, Rect::new(x, y, 64.0, 28.0), color, Align::Left);
+        x += 66.0;
+        for (icon, hit) in [("\u{E70E}", Hit::FindStep(true)), ("\u{E70D}", Hit::FindStep(false)), ("\u{E8AB}", Hit::FindMore), ("\u{E8BB}", Hit::FindClose)] {
+            let r = Rect::new(x, y, 28.0, 28.0);
+            if hit == Hit::FindMore && f.more {
+                self.canvas.fill_round(r, 5.0, t.hover);
+            }
+            if hit == Hit::FindClose {
+                // This icon is drawn larger than the others.
+                if self.hovered(r, s) {
+                    self.canvas.fill_round(r, 5.0, t.hover);
+                }
+                self.canvas.text(icon, &self.fonts.icons_small, r, t.muted, Align::Center);
+                self.hits.push((r, hit));
+            } else {
+                self.button(r, icon, hit, s);
+            }
+            x += 30.0;
+        }
+        if f.more {
+            let mut x = left + 12.0 + w + 8.0;
+            for (label, w, hit) in [("Replace", 68.0, Hit::Replace(false)), ("Replace all", 92.0, Hit::Replace(true))] {
+                let r = Rect::new(x, y + FIND_H, w, 28.0);
+                let on = !s.found.is_empty();
+                if on && self.hovered(r, s) {
+                    self.canvas.fill_round(r, 5.0, t.hover);
+                }
+                self.canvas.text(label, &self.fonts.label, r, if on { t.text } else { t.faint }, Align::Center);
+                self.hits.push((r, hit));
+                x += w + 4.0;
+            }
+        }
+    }
+
+    /// Shows where a link leads, next to the link itself.
+    fn paint_address(&self, url: &str, x: f32, y: f32) {
+        let t = self.theme();
+        const HINT: &str = "Ctrl+click to open";
+        let hint_w = self.text_width(HINT, &self.fonts.small);
+        let url_w = self.text_width(url, &self.fonts.small).min((self.size.0 - hint_w - 70.0).clamp(60.0, 420.0));
+        let w = url_w + hint_w + 34.0;
+        let y = if y + 40.0 > self.size.1 { y - 62.0 } else { y + 5.0 };
+        let r = Rect::new(x.min(self.size.0 - w - 10.0).max(8.0), y, w, 28.0);
+        self.canvas.panel(r, t.panel, t.line);
+        self.canvas.text(url, &self.fonts.small, Rect::new(r.x + 10.0, r.y, url_w + 2.0, r.h), t.text, Align::Left);
+        let hint = Rect::new(r.x + w - hint_w - 12.0, r.y, hint_w + 2.0, r.h);
+        self.canvas.text(HINT, &self.fonts.small, hint, t.muted, Align::Left);
+    }
+
     pub fn side_scroll_max(&self, rows: usize) -> f32 {
         (rows as f32 * SIDE_ROW_H - (self.size.1 - PAGES_TOP - 52.0)).max(0.0)
     }
@@ -1076,16 +1312,25 @@ impl View {
         let icon = if self.dark { "\u{E706}" } else { "\u{E708}" };
         self.button(Rect::new(10.0, h - 37.0, 28.0, 28.0), icon, Hit::Theme, s);
         self.button(Rect::new(42.0, h - 37.0, 28.0, 28.0), "\u{ED25}", Hit::Folder, s);
+        self.button(Rect::new(74.0, h - 37.0, 28.0, 28.0), "\u{E74D}", Hit::Trash, s);
+        if s.newer {
+            let r = Rect::new(SIDEBAR_W - 92.0, h - 36.0, 80.0, 26.0);
+            self.canvas.fill_round(r, 5.0, t.accent);
+            self.canvas.text("Update", &self.fonts.label_bold, r, Color::hex(0xFFFFFF, 1.0), Align::Center);
+            self.hits.push((r, Hit::Updates));
+        } else {
+            self.button(Rect::new(106.0, h - 37.0, 28.0, 28.0), "\u{E895}", Hit::Updates, s);
+        }
     }
 
     fn paint_toolbar(&mut self, s: &Scene) {
         let Some((a, _)) = s.ed.selection() else { return };
         let t = self.theme();
         let at = self.caret_rect(a);
-        let w = 5.0 * 32.0 + 8.0;
+        let w = if s.can_link { 6.0 } else { 5.0 } * 32.0 + 8.0;
         let x = (at.x - 12.0).min(self.size.0 - w - 12.0).max(8.0);
         let above = at.y - self.scroll - 48.0;
-        let y = if above > HEADER_H { above } else { at.y - self.scroll + at.h + 14.0 };
+        let y = if above > self.top() { above } else { at.y - self.scroll + at.h + 14.0 };
         let r = Rect::new(x, y, w, 38.0);
         self.canvas.panel(r, t.panel, t.line);
         self.hits.push((r, Hit::Chrome));
@@ -1102,6 +1347,117 @@ impl View {
             self.canvas.text(icon, &self.fonts.icons, q, color, Align::Center);
             self.hits.push((q, Hit::Style(bit)));
         }
+        if s.can_link {
+            let q = Rect::new(r.x + 4.0 + 5.0 * 32.0, r.y + 4.0, 32.0, 30.0);
+            if self.hovered(q, s) {
+                self.canvas.fill_round(q, 5.0, t.hover);
+            }
+            let color = if s.ed.selected_link().is_some() { t.accent } else { t.text };
+            self.canvas.text("\u{E71B}", &self.fonts.icons, q, color, Align::Center);
+            self.hits.push((q, Hit::MakeLink));
+        }
+    }
+
+    /// Whether a point is on the panel rather than the dimmed page around it.
+    pub fn in_panel(&self, x: f32, y: f32) -> bool {
+        self.panel_area.contains(x, y)
+    }
+
+    /// How far the notes in the panel can scroll, as of the last paint.
+    pub fn panel_max(&self) -> f32 {
+        self.panel_max
+    }
+
+    fn paint_panel(&mut self, p: &Panel, mouse: Option<(f32, f32)>) -> Result<()> {
+        let t = self.theme();
+        let (sw, sh) = self.size;
+        let over = |r: Rect| mouse.is_some_and(|(x, y)| r.contains(x, y));
+        self.canvas.fill(Rect::new(0.0, 0.0, sw, sh), Color(0.0, 0.0, 0.0, if self.dark { 0.45 } else { 0.22 }));
+        let (w, h) = (540f32.min(sw - 40.0), 560f32.min(sh - 60.0));
+        let r = Rect::new((sw - w) / 2.0, (sh - h) / 2.0, w, h);
+        self.canvas.panel(r, t.panel, t.line);
+        self.panel_area = r;
+        self.hits.push((r, Hit::Chrome));
+
+        // What is going on, and the one thing to do about it.
+        let close = Rect::new(r.x + w - 38.0, r.y + 10.0, 28.0, 28.0);
+        if over(close) {
+            self.canvas.fill_round(close, 5.0, t.hover);
+        }
+        self.canvas.text("\u{E8BB}", &self.fonts.icons_small, close, t.muted, Align::Center);
+        self.hits.push((close, Hit::PanelClose));
+        let title = Rect::new(r.x + 24.0, r.y + 14.0, w - 80.0, 28.0);
+        self.canvas.text(&p.title, &self.fonts.list, title, t.text, Align::Left);
+        let button_w = p.button.map_or(0.0, |b| self.text_width(b, &self.fonts.label_bold) + 28.0);
+        let status = Rect::new(title.x, r.y + 46.0, w - 48.0 - if p.button.is_some() { button_w + 14.0 } else { 0.0 }, 30.0);
+        self.canvas.text(&p.status, &self.fonts.label, status, if p.bad { t.code_text } else { t.muted }, Align::Left);
+        if let Some(label) = p.button {
+            let b = Rect::new(r.x + w - 24.0 - button_w, r.y + 46.0, button_w, 30.0);
+            self.canvas.fill_round(b, 5.0, t.accent);
+            if over(b) {
+                self.canvas.fill_round(b, 5.0, Color(0.0, 0.0, 0.0, 0.12));
+            }
+            self.canvas.text(label, &self.fonts.label_bold, b, Color::hex(0xFFFFFF, 1.0), Align::Center);
+            self.hits.push((b, Hit::UpdateNow));
+        }
+        let line = Rect::new(r.x, r.y + 88.0, w, 1.0);
+        self.canvas.fill(line, t.line);
+        if let Some(percent) = p.progress {
+            self.canvas.fill(Rect::new(line.x, line.y - 1.0, w * percent as f32 / 100.0, 3.0), t.accent);
+        }
+
+        // What changed.
+        let area = Rect::new(r.x, r.y + 90.0, w, h - 90.0 - 46.0);
+        self.canvas.clip(area);
+        let top = area.y + 6.0 - p.scroll.min(self.panel_max);
+        let mut y = top;
+        for b in &p.notes {
+            let (inset, above, line) = match b.kind {
+                Kind::Bullet => (20.0, 3.0, 25.0),
+                Kind::H1 | Kind::H2 | Kind::H3 => (0.0, 14.0, 27.0),
+                _ => (0.0, 4.0, 25.0),
+            };
+            let x = r.x + 24.0 + b.indent as f32 * 20.0;
+            let text = self.text_box(b, r.x + w - 28.0 - x - inset)?;
+            y += above;
+            if y + text.height > area.y && y < area.y + area.h {
+                if b.kind == Kind::Bullet {
+                    self.canvas.fill_round(Rect::new(x + 5.0, y + line / 2.0 - 2.0, 5.0, 5.0), 2.5, t.text);
+                }
+                self.canvas.draw_layout(&text.layout, x + inset, y, t.text);
+            }
+            y += text.height;
+        }
+        self.canvas.unclip();
+        let tall = y - top + 20.0;
+        self.panel_max = (tall - area.h).max(0.0);
+        if self.panel_max > 0.0 {
+            let bar = (area.h * area.h / tall).max(30.0);
+            let at = area.y + (area.h - bar) * (p.scroll / self.panel_max).min(1.0);
+            self.canvas.fill_round(Rect::new(r.x + w - 8.0, at, 4.0, bar), 2.0, t.hover);
+        }
+
+        let foot = Rect::new(r.x, r.y + h - 46.0, w, 46.0);
+        self.canvas.fill(Rect::new(foot.x, foot.y, w, 1.0), t.line);
+        let label = "Check once a day";
+        let row = Rect::new(r.x + 16.0, foot.y + 9.0, self.text_width(label, &self.fonts.label) + 42.0, 28.0);
+        if over(row) {
+            self.canvas.fill_round(row, 5.0, t.hover);
+        }
+        let icon = Rect::new(row.x + 6.0, row.y, 20.0, row.h);
+        let (mark, color) = if p.auto { ("\u{E73A}", t.accent) } else { ("\u{E739}", t.muted) };
+        self.canvas.text(mark, &self.fonts.icons, icon, color, Align::Center);
+        self.canvas.text(label, &self.fonts.label, Rect::new(row.x + 34.0, row.y, row.w - 34.0, row.h), t.text, Align::Left);
+        self.hits.push((row, Hit::AutoCheck));
+        let label = "Open download page";
+        let link_w = self.text_width(label, &self.fonts.label) + 20.0;
+        let link = Rect::new(r.x + w - 14.0 - link_w, row.y, link_w, row.h);
+        if over(link) {
+            self.canvas.fill_round(link, 5.0, t.hover);
+        }
+        self.canvas.text(label, &self.fonts.label, link, t.muted, Align::Center);
+        self.hits.push((link, Hit::Releases));
+        Ok(())
     }
 
     fn paint_popup(&mut self, p: &Popup, mouse: Option<(f32, f32)>) {
@@ -1141,7 +1497,7 @@ impl View {
         }
         if p.items.is_empty() {
             let empty = Rect::new(r.x, y, r.w, POPUP_ROW_H);
-            self.canvas.text("No pages found", &self.fonts.label, empty, t.muted, Align::Center);
+            self.canvas.text(p.empty, &self.fonts.label, empty, t.muted, Align::Center);
         }
         for (n, item) in p.items.iter().enumerate().skip(p.scroll).take(POPUP_ROWS) {
             let q = Rect::new(r.x + 6.0, y, r.w - 12.0, POPUP_ROW_H - 2.0);

@@ -174,7 +174,7 @@ fn deleting_the_open_page_does_not_bring_it_back() {
     r.typing("gone");
     r.app.trash_page(0);
     assert!(r.app.save());
-    assert_eq!(r.app.store.pages.len(), 1);
+    assert_eq!((r.app.store.pages.len(), r.app.error.as_deref()), (1, None));
     r.app.trash_page(0);
     assert_eq!((r.app.store.pages.len(), r.app.title().as_str()), (1, "Untitled - SlashPad"));
     assert_eq!(fs::read_dir(r.dir.join("trash")).unwrap().count(), 2);
@@ -410,7 +410,8 @@ fn subpages_are_linked_from_the_text() {
     r.paint();
     assert_eq!(r.app.title(), "Home - SlashPad");
     r.click(r.at(Hit::Link(2)));
-    assert!(r.app.error.is_some());
+    assert!(r.app.popup.is_some(), "it offers to bring the page back");
+    r.key(VK_ESCAPE, NONE);
     assert_eq!(r.app.ed.block(2).link(), Some((child.as_str(), "Child")));
     r.shot("deleted-link");
 }
@@ -622,7 +623,7 @@ fn deleting_a_page_takes_its_subpages_and_their_tabs() {
     assert_eq!(r.app.title(), "Welcome to SlashPad - SlashPad");
     assert!(r.app.save());
     assert_eq!(fs::read_dir(r.dir.join("trash")).unwrap().count(), 3);
-    assert_eq!(r.app.store.pages.len(), 1);
+    assert_eq!((r.app.store.pages.len(), r.app.error.as_deref()), (1, None));
 }
 
 #[test]
@@ -679,4 +680,301 @@ fn gallery_of_nested_pages() {
     r.key(VK_L, CTRL_SHIFT);
     r.app.caret_on = false;
     r.shot("pages-dark");
+}
+
+/// The page's text as it is in the file.
+fn on_disk(r: &mut Rig) -> String {
+    assert!(r.app.save());
+    r.app.store.read(r.app.page).unwrap()
+}
+
+fn found(r: &Rig) -> (usize, String) {
+    let text = r.app.ed.selection().map(|(a, z)| r.app.ed.block(a.b).plain().chars().skip(a.c).take(z.c - a.c).collect());
+    (r.app.found().len(), text.unwrap_or_default())
+}
+
+#[test]
+fn words_become_links_and_stop_being_links() {
+    let mut r = Rig::new("make-links");
+    r.typing("Read the manual today");
+    r.app.ed.select(pos(1, 9), pos(1, 15));
+    r.paint();
+    r.shot("link-toolbar");
+    r.click(r.at(Hit::MakeLink));
+    r.typing("nonsense");
+    assert!(r.app.popup.as_ref().unwrap().1.items.is_empty());
+    r.key(VK_BACK, CTRL);
+    r.typing("example.com/guide");
+    r.shot("link-box");
+    r.key(VK_RETURN, NONE);
+    r.typing("s");
+    assert!(on_disk(&mut r).contains("Read the [manual](https://example.com/guide)s today"), "typing goes on after the link");
+
+    // With the caret inside it, the same key opens the link's own menu.
+    r.app.ed.move_to(pos(1, 12), false);
+    r.typing("n");
+    assert!(on_disk(&mut r).contains("[mannual]("));
+    r.key(VK_K, CTRL);
+    let titles = |r: &Rig| r.app.popup.as_ref().unwrap().1.items.iter().map(|i| i.title.clone()).collect::<Vec<_>>();
+    assert_eq!(titles(&r), ["Open link", "Remove link"]);
+    r.shot("link-menu");
+    r.key(VK_DOWN, NONE);
+    r.key(VK_RETURN, NONE);
+    assert!(on_disk(&mut r).contains("Read the mannuals today"));
+    r.key(VK_Z, CTRL);
+    assert!(on_disk(&mut r).contains("[mannual]("));
+
+    // Without anything selected it still finds pages.
+    r.app.ed.move_to(pos(1, 2), false);
+    r.key(VK_K, CTRL);
+    assert!(r.app.popup.as_ref().is_some_and(|p| p.0 == Menu::Search { tab: false }));
+}
+
+#[test]
+fn pasted_and_typed_addresses_make_links() {
+    let mut r = Rig::new("links-paste");
+    r.typing("see here");
+    r.app.ed.select(pos(1, 4), pos(1, 8));
+    r.app.paste_text("https://a.b/c\n", false);
+    r.typing(" and [there](https://d.e) and [a](b)");
+    r.app.paste_text(" or [this](https://f.g)", false);
+    let line = "see [here](https://a.b/c) and [there](https://d.e) and [a](b) or [this](https://f.g)";
+    assert_eq!(on_disk(&mut r).lines().last(), Some(line));
+    // Over an address, or as plain text, it is just text.
+    r.app.ed.select(pos(1, 0), pos(1, 3));
+    r.app.paste_text("https://x.y", true);
+    r.app.ed.select(pos(1, 0), pos(1, 11));
+    r.app.paste_text("https://z.y", false);
+    assert!(on_disk(&mut r).contains("\nhttps://z.y [here]"));
+    r.app.on_mouse_move(0.0, 0.0);
+    let row = r.app.view.rows.iter().find(|row| row.i == 1).unwrap();
+    let y = row.y + row.h / 2.0 - r.app.view.scroll;
+    let x = r.app.view.caret_rect(pos(1, 14)).x;
+    r.app.on_mouse_move(x, y);
+    r.shot("link-address");
+}
+
+#[test]
+fn finding_steps_through_matches_and_around_the_ends() {
+    let mut r = Rig::new("find");
+    r.typing("One fish\n> Two\nhidden FISH\n");
+    let toggle = 2;
+    r.app.ed.flip(toggle);
+    r.app.ed.move_to(pos(0, 0), false);
+    r.typing("Fishing");
+    r.app.ed.move_to(pos(1, 0), false);
+    r.key(VK_F, CTRL);
+    r.typing("fis");
+    assert_eq!((found(&r), r.app.ed.caret), ((3, "fis".into()), pos(1, 7)));
+    r.typing("h");
+    r.shot("find");
+    r.key(VK_RETURN, NONE);
+    assert_eq!((found(&r), r.app.ed.caret.b), ((3, "FISH".into()), 3));
+    assert!(visible(&r.app.ed.blocks).contains(&3), "the toggle around it opens");
+    r.key(VK_F3, NONE);
+    assert_eq!(r.app.ed.caret.b, 0);
+    r.key(VK_F3, SHIFT);
+    assert_eq!(r.app.ed.caret.b, 3);
+    r.click(r.at(Hit::FindStep(true)));
+    assert_eq!(r.app.ed.caret.b, 1);
+    r.typing("zz");
+    assert_eq!(found(&r), (0, String::new()));
+    r.shot("find-none");
+    r.key(VK_BACK, NONE);
+    r.key(VK_BACK, NONE);
+    assert_eq!(found(&r), (3, "fish".into()));
+
+    // Clicking the page goes back to writing; Escape closes the bar.
+    r.app.on_key(VK_ESCAPE, NONE);
+    r.paint();
+    assert!(r.app.find.is_none());
+    assert_eq!(r.rows()[0].2, "One fish", "typing in the bar never reaches the page");
+}
+
+#[test]
+fn replacing_one_or_all_is_one_step_to_undo() {
+    let mut r = Rig::new("replace");
+    r.typing("cat **cat** Cat\ncatcat");
+    r.app.ed.move_to(pos(1, 0), false);
+    r.key(VK_H, CTRL);
+    r.typing("cat");
+    r.key(VK_TAB, NONE);
+    r.typing("horse");
+    r.shot("replace");
+    r.key(VK_RETURN, NONE);
+    assert_eq!((r.rows()[0].2.as_str(), found(&r).0), ("horse cat Cat", 4));
+    r.click(r.at(Hit::Replace(true)));
+    assert_eq!((r.rows()[0].2.as_str(), r.rows()[1].2.as_str()), ("horse horse horse", "horsehorse"));
+    assert_eq!(r.app.ed.caret, pos(2, 10));
+    assert!(on_disk(&mut r).contains("horse **horse** horse"), "formatting stays");
+    r.key(VK_Z, CTRL);
+    assert_eq!(r.rows()[1].2, "catcat");
+    // Text that contains what was searched for is not replaced again and again.
+    r.key(VK_A, CTRL);
+    r.typing("catcat");
+    r.click(r.at(Hit::Replace(true)));
+    assert_eq!(r.rows()[1].2, "catcatcatcat");
+    r.app.view.resize(560 * 3 / 2, 700, 1.5);
+    r.shot("replace-narrow");
+}
+
+#[test]
+fn find_starts_from_the_selection_and_follows_the_page() {
+    let mut r = Rig::new("find-selection");
+    r.typing("alpha beta\n");
+    for _ in 0..60 {
+        r.typing("filler\n");
+    }
+    r.typing("beta");
+    r.app.ed.select(pos(1, 6), pos(1, 10));
+    r.key(VK_F, CTRL);
+    assert_eq!(found(&r), (2, "beta".into()));
+    r.key(VK_RETURN, NONE);
+    let y = r.app.view.caret_rect(r.app.ed.caret).y - r.app.view.scroll;
+    assert!(y > r.app.view.top() && y < r.app.view.size.1, "a match far away scrolls into view");
+    r.shot("find-far");
+    // A new page is for writing in, even with the bar still open.
+    r.key(VK_N, CTRL);
+    r.typing("beta");
+    assert_eq!((r.app.title().as_str(), found(&r).0), ("beta - SlashPad", 1));
+}
+
+#[test]
+fn deleted_pages_can_be_restored_or_removed_for_good() {
+    let mut r = Rig::new("restore");
+    r.key(VK_UP, NONE);
+    r.typing("Garden\nplans /page\nTomatoes\nwater daily");
+    r.app.go(true);
+    let garden = r.app.page;
+    r.app.trash_page(garden);
+    r.paint();
+    assert_eq!((r.app.store.pages.len(), r.app.error.as_deref()), (1, None));
+
+    let titles = |r: &Rig| r.app.popup.as_ref().unwrap().1.items.iter().map(|i| (i.title.clone(), i.hint.clone())).collect::<Vec<_>>();
+    r.click(r.at(Hit::Trash));
+    assert_eq!(titles(&r)[0], ("Garden".into(), "today with 1 subpage".into()));
+    assert_eq!(titles(&r).len(), 3);
+    r.shot("trash");
+    r.typing("water");
+    assert_eq!(titles(&r), [("Tomatoes".into(), "water daily".into())]);
+    r.key(VK_BACK, CTRL);
+    r.key(VK_RETURN, NONE);
+    r.shot("trash-page");
+    r.key(VK_RETURN, NONE);
+    assert_eq!((r.app.title().as_str(), r.app.store.pages.len()), ("Garden - SlashPad", 3));
+    assert_eq!(r.app.store.subtree(r.app.page).len(), 2);
+
+    // A link to a deleted page offers to bring it back.
+    let tomatoes = r.app.store.pages.iter().position(|p| p.title == "Tomatoes").unwrap();
+    r.app.trash_page(tomatoes);
+    r.paint();
+    let link = r.app.ed.blocks.iter().position(|b| b.kind == Kind::Page).unwrap();
+    r.click(r.at(Hit::Link(link)));
+    assert_eq!(titles(&r)[0].0, "Restore “Tomatoes”");
+    r.key(VK_DOWN, NONE);
+    r.key(VK_RETURN, NONE);
+    r.shot("trash-forever");
+    assert_eq!(titles(&r)[0].0, "Cancel", "the safe answer comes first");
+    r.key(VK_RETURN, NONE);
+    assert_eq!(r.app.store.trashed().len(), 1);
+
+    r.click(r.at(Hit::Trash));
+    r.key(VK_UP, NONE);
+    r.key(VK_RETURN, NONE);
+    r.key(VK_DOWN, NONE);
+    r.key(VK_RETURN, NONE);
+    assert!(r.app.store.trashed().is_empty() && titles(&r).is_empty());
+    r.shot("trash-empty");
+    r.key(VK_ESCAPE, NONE);
+    r.click(r.at(Hit::Link(link)));
+    assert!(r.app.popup.is_none() && r.app.error.is_some());
+}
+
+const NEWER: &str = "# Changelog\n\n## 99.0.0\n\n- **Tables**: type `/table` to add one.\n- Faster start.\n\n## 0.0.1\n\n- Old news.\n";
+
+#[test]
+fn a_new_version_is_announced_and_its_changes_shown() {
+    let mut r = Rig::new("updates");
+    assert!(!r.app.updates.pretend(Ok(NEWER)));
+    r.paint();
+    r.shot("update-side");
+    // Knowing about it already, opening the panel asks nobody.
+    r.click(r.at(Hit::Updates));
+    let p = r.app.panel().unwrap();
+    assert_eq!((p.title.as_str(), p.button), ("SlashPad 99.0.0 is available", Some("Update now")));
+    let notes: Vec<String> = p.notes.iter().map(|b| b.plain()).collect();
+    assert_eq!(notes, ["99.0.0", "Tables: type /table to add one.", "Faster start."]);
+    r.shot("update-available");
+
+    r.app.updates.state = State::Downloading(42);
+    r.paint();
+    r.shot("update-downloading");
+    assert_eq!(r.app.panel().unwrap().button, None);
+    r.app.updates.pretend_download(Err("The download was interrupted"));
+    assert!(r.app.panel().unwrap().bad && r.app.panel().unwrap().button == Some("Try again"));
+    r.paint();
+    r.shot("update-failed");
+
+    // Nothing typed or clicked here reaches the page.
+    r.typing("x");
+    r.click(r.at(Hit::AutoCheck));
+    assert_eq!((r.app.store.get("updates"), r.app.panel().unwrap().auto), (Some("off"), false));
+    r.click(r.at(Hit::AutoCheck));
+    r.key(VK_ESCAPE, NONE);
+    assert!(r.app.panel.is_none() && r.rows()[0].2.is_empty());
+}
+
+#[test]
+fn checks_nobody_asked_for_stay_quiet() {
+    let mut r = Rig::new("updates-quiet");
+    r.app.updates.state = State::Checking;
+    assert!(r.app.updates.pretend(Ok(update::CHANGELOG)));
+    assert_eq!((r.app.updates.state.clone(), r.app.updates.found()), (State::Latest, None));
+    r.app.store.set("checked", update::now());
+    r.app.check_daily();
+    assert_eq!(r.app.updates.state, State::Latest, "one check a day is enough");
+    r.app.store.set("checked", 5);
+    r.app.store.set("updates", "off");
+    r.app.check_daily();
+    assert_eq!(r.app.updates.state, State::Latest, "and none when turned off");
+}
+
+#[test]
+fn updating_saves_swaps_the_exe_and_greets_afterwards() {
+    let mut r = Rig::new("updates-install");
+    let exe = r.dir.join("SlashPad.exe");
+    fs::write(&exe, "running").unwrap();
+    r.app.updates.exe = exe.clone();
+    r.app.updates.pretend(Ok(NEWER));
+    r.typing("not saved yet");
+    // Without the file the old exe stays and the app keeps running.
+    r.app.updates.state = State::Ready;
+    r.app.updates_changed();
+    assert!(matches!(r.app.updates.state, State::Failed(_)) && !r.app.restart);
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "running");
+
+    fs::write(r.dir.join("SlashPad.exe.new"), "new").unwrap();
+    r.app.updates.state = State::Ready;
+    r.app.updates_changed();
+    assert!(r.app.restart && r.app.request == Some(Request::Close) && !r.app.dirty());
+    assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
+
+    // The next start shows what is new, once, and only if it really is that version.
+    assert_eq!(r.app.store.get("updated"), Some("99.0.0"));
+    let start = |r: &Rig| App::new(HWND::default(), Store::open(r.dir.clone()).unwrap(), false).unwrap();
+    assert!(start(&r).panel.is_none());
+    r.app.store.set("updated", "");
+    r.app.store.set("updated", update::VERSION);
+    r.app = start(&r);
+    r.app.view.resize(1500, 1050, 1.5);
+    assert_eq!((r.app.updates.state.clone(), r.app.panel), (State::Updated, Some(0.0)));
+    r.paint();
+    r.shot("update-done");
+    r.app.toggle_theme();
+    r.app.view.resize(560 * 3 / 2, 360 * 3 / 2, 1.5);
+    r.paint();
+    r.app.on_wheel(300.0, -2.0);
+    assert!(r.app.panel > Some(50.0), "a small window can be scrolled");
+    r.shot("update-small");
+    assert!(start(&r).panel.is_none());
 }

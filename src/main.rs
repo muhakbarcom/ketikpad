@@ -9,6 +9,7 @@ mod markdown;
 mod menu;
 mod model;
 mod store;
+mod update;
 mod view;
 
 use app::{App, Cursor, Mods, Request};
@@ -247,6 +248,7 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             return Some(LRESULT(1));
         }
 
+        update::WM_UPDATE => app.updates_changed(),
         WM_TIMER if wp.0 == TIMER_SAVE => {
             let _ = KillTimer(Some(hwnd), TIMER_SAVE);
             win.save_pending = false;
@@ -257,6 +259,7 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             app.focused = true;
             app.caret_on = true;
             app.refresh_from_disk();
+            app.check_daily();
             SetTimer(Some(hwnd), TIMER_CARET, GetCaretBlinkTime().clamp(200, 2000), None);
         }
         WM_KILLFOCUS => {
@@ -269,6 +272,7 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             if !app.save() {
                 let text = w!("This page could not be saved. Close anyway and lose the latest changes?");
                 if MessageBoxW(Some(hwnd), text, w!("SlashPad"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
+                    app.restart = false;
                     win.sync(hwnd);
                     return Some(LRESULT(0));
                 }
@@ -385,7 +389,7 @@ fn fail(text: &str) {
 fn main() -> Result<()> {
     unsafe {
         // Two copies writing the same pages would trip over each other; show the first one instead.
-        let _mutex = CreateMutexW(None, false, w!("Local\\SlashPadSingleInstance"))?;
+        let mutex = CreateMutexW(None, false, w!("Local\\SlashPadSingleInstance"))?;
         let running = GetLastError() == ERROR_ALREADY_EXISTS;
         // A copy that was given its own folder cannot clash.
         if running && std::env::var_os("SLASHPAD_DATA").is_none() {
@@ -411,6 +415,8 @@ fn main() -> Result<()> {
             }
         };
         let placement = saved_placement(&store);
+        let exe = std::env::current_exe().unwrap_or_default();
+        update::clean_up(exe.clone());
 
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let wc = WNDCLASSEXW {
@@ -481,6 +487,15 @@ fn main() -> Result<()> {
             DispatchMessageW(&msg);
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if state.borrow().app.restart {
+            // Let go of the single-instance mark first, or the new copy would leave again.
+            let _ = CloseHandle(mutex);
+            if let Err(e) = std::process::Command::new(&exe).spawn() {
+                let back = update::undo_swap(&exe).is_ok();
+                let now = if back { "The previous version is back in place." } else { "Please download SlashPad again." };
+                fail(&format!("The new version could not be started: {e}\n{now}"));
+            }
+        }
     }
     Ok(())
 }

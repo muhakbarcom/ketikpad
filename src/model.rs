@@ -1,6 +1,6 @@
 //! The document: a flat list of blocks whose nesting is expressed by `indent`.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
@@ -10,11 +10,13 @@ pub const CODE: u8 = 16;
 
 pub const MAX_INDENT: u8 = 8;
 
-/// One character together with its inline style bits.
+/// One character together with its inline style bits and link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ch {
     pub c: char,
     pub s: u8,
+    /// Where the text leads: 0 for nowhere, else see `link_to` and `address`.
+    pub l: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +87,7 @@ impl Block {
 pub type Blocks = Vec<Rc<Block>>;
 
 pub fn chars(text: &str, style: u8) -> Vec<Ch> {
-    text.chars().map(|c| Ch { c, s: style }).collect()
+    text.chars().map(|c| Ch { c, s: style, l: 0 }).collect()
 }
 
 /// Index just past the last descendant of block `i`.
@@ -129,8 +131,75 @@ pub fn numbering(blocks: &[Rc<Block>]) -> Vec<u32> {
         .collect()
 }
 
+thread_local! {
+    /// Every address in use. Characters refer to them by position, so they stay small and `Copy`,
+    /// and equal addresses always get equal numbers.
+    static ADDRESSES: RefCell<Vec<Rc<str>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The number that makes a character link to this address.
+pub fn link_to(url: &str) -> u32 {
+    ADDRESSES.with_borrow_mut(|all| {
+        let at = all.iter().position(|a| **a == *url).unwrap_or_else(|| {
+            all.push(url.into());
+            all.len() - 1
+        });
+        at as u32 + 1
+    })
+}
+
+pub fn address(link: u32) -> Rc<str> {
+    ADDRESSES.with_borrow(|all| all[link as usize - 1].clone())
+}
+
+/// Whether this is a complete address that is safe to hand to the browser or mail program.
+pub fn is_url(text: &str) -> bool {
+    let scheme = ["https://", "http://", "mailto:"].into_iter().find(|s| text.get(..s.len()).is_some_and(|t| t.eq_ignore_ascii_case(s)));
+    scheme.is_some_and(|s| text.len() > s.len())
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\\'))
+}
+
+/// Completes what someone typed as an address: `example.com` becomes `https://example.com`.
+pub fn web_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    let host = text.split(['/', '?', '#']).next().unwrap_or_default();
+    let (name, port) = host.split_once(':').unwrap_or((host, ""));
+    let full = if is_url(text) {
+        text.to_string()
+    } else if !name.contains('.') || name.starts_with('.') || name.ends_with('.') || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    } else if name.contains('@') {
+        format!("mailto:{text}")
+    } else {
+        format!("https://{text}")
+    };
+    is_url(&full).then_some(full)
+}
+
+/// Everything in the text that can be opened, in order: linked words and bare web addresses.
+pub fn links(text: &[Ch]) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    for (a, z) in find_urls(text) {
+        let z = a + text[a..z].iter().take_while(|c| c.l == 0).count();
+        if z > a {
+            out.push((a, z, text[a..z].iter().map(|c| c.c).collect()));
+        }
+    }
+    let mut a = 0;
+    while a < text.len() {
+        let l = text[a].l;
+        let z = a + text[a..].iter().take_while(|c| c.l == l).count();
+        if l != 0 {
+            out.push((a, z, address(l).to_string()));
+        }
+        a = z;
+    }
+    out.sort_by_key(|l| l.0);
+    out
+}
+
 /// Character ranges that look like web links.
-pub fn find_urls(text: &[Ch]) -> Vec<(usize, usize)> {
+fn find_urls(text: &[Ch]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -185,5 +254,29 @@ mod tests {
         let t = chars("see https://a.b/c?d=1, ok http:// x", 0);
         let found = find_urls(&t);
         assert_eq!(found[0], (4, 21));
+    }
+
+    #[test]
+    fn typed_addresses_are_completed_and_odd_ones_refused() {
+        for (typed, full) in [
+            (" example.com/a?b=c ", "https://example.com/a?b=c"),
+            ("HTTP://x", "HTTP://x"),
+            ("me@example.com", "mailto:me@example.com"),
+            ("example.com:8080/x", "https://example.com:8080/x"),
+        ] {
+            assert_eq!(web_address(typed).as_deref(), Some(full));
+        }
+        for bad in ["", "word", "two words.com", "javascript:alert(1.2)", "file:///c:/a.exe", "C:\\a.exe", "https://", "a.", "http://a\"b"] {
+            assert_eq!(web_address(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn linked_words_and_bare_addresses_do_not_overlap() {
+        let mut t = chars("https://a.b and here", 0);
+        (9..11).chain(16..20).for_each(|i| t[i].l = link_to("https://c.d"));
+        let found = links(&t);
+        let c = || "https://c.d".to_string();
+        assert_eq!(found, [(0, 9, "https://a".into()), (9, 11, c()), (16, 20, c())]);
     }
 }

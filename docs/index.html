@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SlashPad for Windows: a native notepad that types like Notion, free</title>
-<meta name="description" content="A free, open-source notepad for Windows with slash commands, Markdown shortcuts, nested pages and tabs. One portable 420 KB exe, no account, notes saved as plain .md files.">
+<meta name="description" content="A free, open-source notepad for Windows with slash commands, Markdown shortcuts, nested pages and tabs. One portable 600 KB exe, no account, notes saved as plain .md files.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="SlashPad for Windows: a native notepad that types like Notion, free">
-<meta property="og:description" content="Slash commands, Markdown shortcuts, nested pages and tabs in one 420 KB portable exe. Notes stay on your PC as plain .md files.">
+<meta property="og:description" content="Slash commands, Markdown shortcuts, nested pages and tabs in one 600 KB portable exe. Notes stay on your PC as plain .md files.">
 <meta property="og:url" content="https://muhakbarcom.github.io/slash-pad/">
 <meta property="og:image" content="https://muhakbarcom.github.io/slash-pad/pages-light.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -105,10 +105,10 @@ footer p { font-size: .92rem; max-width: none; }
 <main>
   <div class="hero wrap">
     <h1>The notepad that types like Notion</h1>
-    <p>Slash commands, Markdown shortcuts and blocks you can drag, in a native Windows app of about 420 KB. No account, no Electron, and every page is a plain <code>.md</code> file on your PC.</p>
+    <p>Slash commands, Markdown shortcuts and blocks you can drag, in a native Windows app of about 600 KB. No account, no Electron, and every page is a plain <code>.md</code> file on your PC.</p>
     <div class="actions">
       <a class="button" href="https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe">Download for Windows</a>
-      <span class="note">Portable .exe · about 420 KB · 64-bit Windows · MIT</span>
+      <span class="note">Portable .exe · about 600 KB · 64-bit Windows · MIT</span>
     </div>
     <div class="demo" role="group" aria-label="Interactive SlashPad demo">
       <div class="bar"><span>Try it here</span><button type="button" id="reset">Reset</button></div>
@@ -134,10 +134,10 @@ footer p { font-size: .92rem; max-width: none; }
     <div class="grid">
         <div><h3>Everything from the keyboard</h3><p>Type <code>#</code>, <code>-</code>, <code>[]</code> or <code>&gt;</code> and a space, and the line becomes a heading, list, to-do or toggle.</p></div>
         <div><h3>Your files stay yours</h3><p>Each page is a Markdown file in <code>Documents\SlashPad</code>. Open them with anything, back them up however you like.</p></div>
-        <div><h3>Nothing is sent anywhere</h3><p>No account, no sync, no telemetry. SlashPad contains no networking code.</p></div>
+        <div><h3>Your notes stay on your PC</h3><p>No account, no sync, no telemetry. SlashPad only goes online to ask GitHub for a newer version, once a day, and you can turn that off.</p></div>
         <div><h3>Light on your PC</h3><p>A single exe built with Rust and Direct2D. It opened in about 0.2 seconds and used about 13 MB of memory in our tests.</p></div>
-        <div><h3>Find anything</h3><p><kbd>Ctrl</kbd> + <kbd>K</kbd> looks through the titles and text of all your pages.</p></div>
-        <div><h3>Hard to lose things</h3><p>Saved as you type, with undo kept per tab. Deleted pages move to a <code>trash</code> folder.</p></div>
+        <div><h3>Find anything</h3><p><kbd>Ctrl</kbd> + <kbd>K</kbd> looks through all your pages, <kbd>Ctrl</kbd> + <kbd>F</kbd> finds and replaces in the open one.</p></div>
+        <div><h3>Hard to lose things</h3><p>Saved as you type, with undo kept per tab. Deleted pages wait in the trash until you restore them.</p></div>
     </div>
   </section>
 
@@ -147,7 +147,8 @@ footer p { font-size: .92rem; max-width: none; }
       <thead><tr><th>Shortcut</th><th>What it does</th></tr></thead>
       <tbody>
         <tr><td><kbd>/</kbd></td><td>Pick a block, a new subpage or a link to a page</td></tr>
-        <tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td><td>Find a page</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td><td>Find a page, or link the selected text</td></tr>
+        <tr><td><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>H</kbd></td><td>Find / replace in the page</td></tr>
         <tr><td><kbd>Ctrl</kbd> + <kbd>N</kbd></td><td>New page</td></tr>
         <tr><td><kbd>Ctrl</kbd> + <kbd>T</kbd> / <kbd>W</kbd></td><td>New tab / close tab</td></tr>
         <tr><td><kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></td><td>Back / forward</td></tr>

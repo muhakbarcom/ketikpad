@@ -23,6 +23,16 @@ pub struct Branch {
     pub open: bool,
 }
 
+/// A page in the `trash` folder.
+pub struct Trashed {
+    pub file: String,
+    pub title: String,
+    /// When it was deleted. Pages deleted together share the exact time.
+    pub when: SystemTime,
+    /// How many subpages were deleted along with it.
+    pub inside: usize,
+}
+
 pub struct Store {
     pub dir: PathBuf,
     /// In side bar order: newest first, until someone moves them.
@@ -52,15 +62,19 @@ impl Store {
                 s.pages.push(Page { file, title });
             }
         }
-        s.pages.sort_by(|a, b| b.file.cmp(&a.file));
-        // Pages someone moved keep their place; ones added since come first, newest on top.
-        let order = s.settings.get("order").cloned().unwrap_or_default();
-        let rank: HashMap<&str, usize> = order.split('|').enumerate().map(|(n, f)| (f, n + 1)).collect();
-        s.pages.sort_by_key(|p| rank.get(p.file.as_str()).copied().unwrap_or(0));
+        s.sort();
         if s.pages.is_empty() {
             s.create(WELCOME)?;
         }
         Ok(s)
+    }
+
+    /// Pages someone moved keep their place; ones added since come first, newest on top.
+    fn sort(&mut self) {
+        self.pages.sort_by(|a, b| b.file.cmp(&a.file));
+        let order = self.settings.get("order").cloned().unwrap_or_default();
+        let rank: HashMap<&str, usize> = order.split('|').enumerate().map(|(n, f)| (f, n + 1)).collect();
+        self.pages.sort_by_key(|p| rank.get(p.file.as_str()).copied().unwrap_or(0));
     }
 
     /// Adds a page to the top of the list, at index 0.
@@ -69,13 +83,14 @@ impl Store {
         let mut n = 0;
         let file = loop {
             let name = if n == 0 { format!("{secs}.md") } else { format!("{secs}-{n}.md") };
-            if !self.dir.join(&name).exists() {
+            // A page in the trash keeps its name, so it can come back under it.
+            if !self.dir.join(&name).exists() && !self.dir.join("trash").join(&name).exists() {
                 break name;
             }
             n += 1;
         };
         write_atomic(&self.dir.join(&file), text)?;
-        // The name may have belonged to a page that is in the trash now.
+        // The name may have belonged to a page that was deleted for good.
         self.parents.remove(&file);
         self.pages.insert(0, Page { file, title: title_of(text) });
         Ok(())
@@ -215,8 +230,8 @@ impl Store {
         write_atomic(&self.dir.join(&self.pages[i].file), text)
     }
 
-    /// Moves the page into the `trash` folder, where it can be recovered by hand.
-    pub fn trash(&mut self, i: usize) -> io::Result<()> {
+    /// Moves the page into the `trash` folder. Pages deleted with the same `when` come back together.
+    pub fn trash(&mut self, i: usize, when: SystemTime) -> io::Result<()> {
         let trash = self.dir.join("trash");
         fs::create_dir_all(&trash)?;
         let file = &self.pages[i].file;
@@ -226,9 +241,79 @@ impl Store {
             to = trash.join(format!("{n}-{file}"));
             n += 1;
         }
-        fs::rename(self.dir.join(file), to)?;
+        fs::rename(self.dir.join(file), &to)?;
+        // Without this the page still comes back, just not together with its subpages.
+        let _ = fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(when));
         self.pages.remove(i);
         Ok(())
+    }
+
+    /// Deleted pages, latest first, each before its own subpages.
+    pub fn trashed(&self) -> Vec<Trashed> {
+        let mut all = Vec::new();
+        for entry in fs::read_dir(self.dir.join("trash")).into_iter().flatten().flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if file.ends_with(".md") {
+                let title = fs::read_to_string(entry.path()).map(|t| title_of(&t)).unwrap_or_default();
+                let when = entry.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+                all.push(Trashed { file, title, when, inside: 0 });
+            }
+        }
+        for n in 0..all.len() {
+            all[n].inside = self.batch(&all, n).len() - 1;
+        }
+        all.sort_by(|a, b| (b.when, b.inside, &a.file).cmp(&(a.when, a.inside, &b.file)));
+        all
+    }
+
+    /// Entry `n` of the trash and the subpages deleted together with it, outermost first.
+    fn batch(&self, all: &[Trashed], n: usize) -> Vec<String> {
+        let mut found = vec![all[n].file.clone()];
+        let mut at = 0;
+        while at < found.len() {
+            let inside = all.iter().filter(|t| t.when == all[n].when && self.parents.get(&t.file) == Some(&found[at]));
+            let inside: Vec<String> = inside.map(|t| t.file.clone()).filter(|f| !found.contains(f)).collect();
+            found.extend(inside);
+            at += 1;
+        }
+        found
+    }
+
+    pub fn read_trashed(&self, file: &str) -> io::Result<String> {
+        fs::read_to_string(self.dir.join("trash").join(file))
+    }
+
+    /// Brings back a deleted page with its subpages, where they were, and returns its file.
+    /// This changes the positions of other pages.
+    pub fn restore(&mut self, all: &[Trashed], n: usize) -> io::Result<String> {
+        let mut first = None;
+        for file in self.batch(all, n) {
+            let from = self.dir.join("trash").join(&file);
+            let mut name = file.clone();
+            let mut k = 1;
+            while self.dir.join(&name).exists() {
+                name = format!("{k}-{file}");
+                k += 1;
+            }
+            let title = fs::read_to_string(&from).map(|t| title_of(&t));
+            let moved = title.and_then(|t| fs::rename(&from, self.dir.join(&name)).map(|_| t));
+            match moved {
+                Ok(title) => self.pages.push(Page { file: name.clone(), title }),
+                // Subpages left behind can still be restored on their own.
+                Err(e) if first.is_none() => return Err(e),
+                Err(_) => continue,
+            }
+            first.get_or_insert(name);
+        }
+        self.sort();
+        Ok(first.unwrap_or_default())
+    }
+
+    /// Deletes an entry of the trash with its subpages, or all of them, for good.
+    pub fn purge(&mut self, all: &[Trashed], n: Option<usize>) -> io::Result<()> {
+        let files = n.map_or_else(|| all.iter().map(|t| t.file.clone()).collect(), |n| self.batch(all, n));
+        // Innermost first, so a failure halfway leaves the page they are listed under.
+        files.iter().rev().try_for_each(|f| fs::remove_file(self.dir.join("trash").join(f)))
     }
 
     /// Pages whose title (first) or text contains the query, with the matching line.
@@ -298,12 +383,51 @@ mod tests {
         assert_eq!(s.search("grocer").len(), 1);
         assert_eq!(s.search("milk").len(), 2);
         s.set("theme", "dark");
-        s.trash(1).unwrap();
+        s.trash(1, SystemTime::now()).unwrap();
         assert_eq!(fs::read_dir(dir.join("trash")).unwrap().count(), 1);
 
         let again = Store::open(dir.clone()).unwrap();
         assert_eq!(again.pages.len(), 2);
         assert_eq!(again.get("theme"), Some("dark"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn deleted_pages_come_back_with_the_subpages_deleted_with_them() {
+        let dir = std::env::temp_dir().join(format!("slash-pad-trash-{}", std::process::id()));
+        let mut s = Store::open(dir.clone()).unwrap();
+        for name in ["Leaf", "Early", "Child", "Top"] {
+            s.create(&format!("# {name}\n")).unwrap();
+        }
+        let at = |s: &Store, t: &str| s.pages.iter().position(|p| p.title == t).unwrap();
+        for (child, parent) in [("Child", "Top"), ("Early", "Top"), ("Leaf", "Child")] {
+            let (c, p) = (at(&s, child), at(&s, parent));
+            s.set_parent(c, Some(p));
+        }
+        let now = SystemTime::now();
+        s.trash(at(&s, "Early"), now - std::time::Duration::from_secs(60)).unwrap();
+        for name in ["Leaf", "Child", "Top"] {
+            s.trash(at(&s, name), now).unwrap();
+        }
+        let all = s.trashed();
+        let seen: Vec<_> = all.iter().map(|t| (t.title.as_str(), t.inside)).collect();
+        assert_eq!(seen, [("Top", 2), ("Child", 1), ("Leaf", 0), ("Early", 0)]);
+
+        // The subpage alone comes back to the top level, and moves home once its page is back.
+        let file = s.restore(&all, 2).unwrap();
+        assert_eq!(s.path(s.index(&file).unwrap()).len(), 1);
+        let all = s.trashed();
+        s.restore(&all, 0).unwrap();
+        let mut path: Vec<_> = s.path(at(&s, "Leaf")).iter().map(|&i| s.pages[i].title.clone()).collect();
+        assert_eq!(path, ["Top", "Child", "Leaf"]);
+        path = s.trashed().into_iter().map(|t| t.title).collect();
+        assert_eq!(path, ["Early"]);
+
+        let other = dir.join("trash").join("keep.txt");
+        fs::write(&other, "not a page").unwrap();
+        let all = s.trashed();
+        s.purge(&all, None).unwrap();
+        assert!(s.trashed().is_empty() && other.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -314,7 +438,7 @@ mod tests {
         for name in ["C", "B", "A"] {
             s.create(&format!("# {name}\n")).unwrap();
         }
-        s.trash(3).unwrap();
+        s.trash(3, SystemTime::now()).unwrap();
         let names = |s: &Store| s.tree().iter().map(|b| s.pages[b.page].title.clone()).collect::<String>();
         s.place(0, None, Some(2));
         assert_eq!(names(&s), "BAC");

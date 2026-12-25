@@ -21,6 +21,17 @@ pub enum Action {
     /// Ask which page to link to.
     PickLink,
     LinkTo(usize),
+    /// Link the selected text to the address in the search box, or to nowhere.
+    SetLink,
+    Unlink,
+    OpenLink,
+    /// These count within the list of deleted pages.
+    Deleted(usize),
+    Restore(usize),
+    /// Ask whether to delete it for good; `None` is everything in the trash.
+    AskPurge(Option<usize>),
+    Purge(Option<usize>),
+    Cancel,
 }
 
 #[derive(Clone, Debug)]

@@ -2,7 +2,7 @@
 
 [English](README.md) · **Bahasa Indonesia**
 
-Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: perintah slash, shortcut Markdown, dan blok yang bisa digeser. Satu file `.exe` portable sekitar **420 KB**, tanpa installer, tanpa akun, tanpa Electron. Dibangun native dengan Rust dan Direct2D.
+Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: perintah slash, shortcut Markdown, dan blok yang bisa digeser. Satu file `.exe` portable sekitar **600 KB**, tanpa installer, tanpa akun, tanpa Electron. Dibangun native dengan Rust dan Direct2D.
 
 **[Unduh untuk Windows](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe)** · [Situs web](https://muhakbarcom.github.io/slash-pad/id/)
 
@@ -17,8 +17,12 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 - **Tab**: buka beberapa halaman sekaligus dan geser urutannya; tiap tab mengingat posisi dan riwayat undo-nya saat kamu berpindah-pindah.
 - **Halaman di dalam halaman**: bisa bertingkat sedalam apa pun; breadcrumb menunjukkan posisimu dan jalan kembali ke atas. Ketik `/page` untuk menambah subhalaman beserta tautannya, atau seret halaman di sidebar untuk menyusunnya.
 - **Halaman dengan pencarian instan**: `Ctrl + K` mencari di judul dan isi.
+- **Cari dan ganti**: `Ctrl + F` menandai semua yang cocok di halaman, termasuk di dalam toggle yang tertutup; `Ctrl + H` mengganti satu atau semuanya tanpa menghilangkan format.
+- **Tautan berjudul**: pilih beberapa kata lalu tekan `Ctrl + K`, tempel alamat di atasnya, atau ketik `[teks](https://…)`.
+- **Tempat sampah**: halaman yang dihapus tetap ada di sana sampai kamu memulihkannya beserta subhalamannya, atau menghapusnya selamanya.
 - **Terang dan gelap**: mengikuti Windows sampai kamu memilih sendiri.
-- **File tetap milikmu**: tiap halaman adalah file `.md` biasa dan tersimpan otomatis. Tidak ada data yang dikirim ke mana pun. Halaman yang dihapus pindah ke folder `trash`.
+- **Update sekali klik**: aplikasi memberi tahu kalau ada versi baru, menampilkan perubahannya, lalu memasangnya.
+- **File tetap milikmu**: tiap halaman adalah file `.md` biasa, tersimpan otomatis, dan tidak pernah keluar dari PC kamu. Aplikasi hanya online untuk mencari update.
 
 | Menu slash | Blok dengan tema gelap |
 | --- | --- |
@@ -28,6 +32,7 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 
 1. Unduh [`slash-pad.exe`](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe) lalu jalankan. File belum memiliki sertifikat code-signing, jadi Windows SmartScreen mungkin muncul: pilih **More info** → **Run anyway**.
 2. Halaman disimpan di `Documents\SlashPad`. Kalau ingin catatan ikut bersama aplikasinya, buat folder bernama `data` di sebelah `slash-pad.exe` sebelum menjalankannya.
+3. Mulai versi 0.2.0, aplikasi bisa memperbarui dirinya sendiri lewat tombol di bagian bawah sidebar. Aplikasi mengecek versi baru ke GitHub sekali sehari, dan ini bisa dimatikan di sana. Lihat [changelog](CHANGELOG.md).
 
 ## Shortcut ngetik
 
@@ -47,7 +52,9 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 
 | Pintasan | Aksi |
 | --- | --- |
-| `Ctrl + K` | Cari halaman |
+| `Ctrl + K` | Cari halaman, atau beri tautan pada teks yang dipilih |
+| `Ctrl + F` / `H` | Cari / ganti di halaman |
+| `F3` / `Shift + F3` | Hasil berikutnya / sebelumnya |
 | `Ctrl + N` | Halaman baru |
 | `Ctrl + T` / `W` | Tab baru / tutup tab |
 | `Ctrl + Tab`, `Ctrl + 1` … `9` | Pindah tab |

@@ -129,6 +129,53 @@ impl Editor {
         self.revision += 1;
     }
 
+    /// Selects a piece of text, opening whatever toggles hide it.
+    pub fn show(&mut self, a: Pos, z: Pos) {
+        if !visible(&self.blocks).contains(&z.b) {
+            self.reveal(z.b);
+            self.revision += 1;
+        }
+        self.select(a, z);
+    }
+
+    /// Every place in the page where `query` occurs, ignoring case, as block and characters.
+    pub fn find(&self, query: &str) -> Vec<(usize, usize, usize)> {
+        let query: Vec<char> = query.chars().collect();
+        let mut out = Vec::new();
+        if query.is_empty() {
+            return out;
+        }
+        let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+        for (i, b) in self.blocks.iter().enumerate() {
+            let mut c = 0;
+            while c + query.len() <= b.text.len() {
+                if b.text[c..].iter().zip(&query).all(|(t, &q)| same(t.c, q)) {
+                    out.push((i, c, c + query.len()));
+                    c += query.len();
+                } else {
+                    c += 1;
+                }
+            }
+        }
+        out
+    }
+
+    /// Puts `with` in place of every hit, as one step to undo. The caret goes after the last one.
+    pub fn replace(&mut self, hits: &[(usize, usize, usize)], with: &str) {
+        let Some(&(b, last, _)) = hits.last() else { return };
+        self.checkpoint();
+        let n = with.chars().count();
+        // Hits further left in the same block move the last one along.
+        let earlier = hits.iter().filter(|h| h.0 == b && h.1 < last);
+        let end = earlier.fold(last + n, |end, h| end + n - (h.2 - h.1));
+        for &(i, a, z) in hits.iter().rev() {
+            let old = self.block(i).text[a];
+            let new = chars(with, old.s).into_iter().map(|c| Ch { l: old.l, ..c });
+            self.edit(i).text.splice(a..z, new);
+        }
+        self.done(pos(b, end));
+    }
+
     /// Opens every closed toggle that hides block `i`.
     fn reveal(&mut self, i: usize) {
         let mut level = self.block(i).indent;
@@ -198,6 +245,13 @@ impl Editor {
         self.pending.unwrap_or_else(|| self.caret.c.checked_sub(1).map_or(0, |i| b.text[i].s))
     }
 
+    /// Text typed inside a link belongs to it; text typed at either end does not.
+    pub fn typing_link(&self) -> u32 {
+        let text = &self.block(self.caret.b).text;
+        let before = self.caret.c.checked_sub(1).map_or(0, |i| text[i].l);
+        if text.get(self.caret.c).is_some_and(|c| c.l == before) { before } else { 0 }
+    }
+
     pub fn type_char(&mut self, c: char) {
         // A new word starts a new undo step.
         let prev = self.caret.c.checked_sub(1).and_then(|i| self.blocks[self.caret.b].text.get(i));
@@ -207,8 +261,8 @@ impl Editor {
         self.checkpoint_run(Run::Typing);
         self.remove_selection();
         self.leave_solid();
-        let (at, s) = (self.caret, self.typing_style());
-        self.edit(at.b).text.insert(at.c, Ch { c, s });
+        let (at, s, l) = (self.caret, self.typing_style(), self.typing_link());
+        self.edit(at.b).text.insert(at.c, Ch { c, s, l });
         self.done(pos(at.b, at.c + 1));
         self.pending = None;
         self.run = Some((Run::Typing, self.caret));
@@ -265,6 +319,10 @@ impl Editor {
             return;
         }
 
+        if typed == ')' && self.close_link() {
+            return;
+        }
+
         for (mark, style) in [("**", BOLD), ("~~", STRIKE), ("`", CODE), ("*", ITALIC), ("_", ITALIC)] {
             if before.ends_with(mark) && self.close_inline(mark.len(), typed, style) {
                 return;
@@ -297,6 +355,68 @@ impl Editor {
         true
     }
 
+    /// Turns `[text](address)` into a link once the last bracket is typed.
+    fn close_link(&mut self) -> bool {
+        let at = self.caret;
+        let t = &self.block(at.b).text[..at.c];
+        if t[at.c - 1].s & CODE != 0 {
+            return false;
+        }
+        let Some(mid) = (1..at.c).rev().find(|&i| t[i - 1].c == ']' && t[i].c == '(') else { return false };
+        let Some(open) = t[..mid - 1].iter().rposition(|c| c.c == '[') else { return false };
+        let url: String = t[mid + 1..at.c - 1].iter().map(|c| c.c).collect();
+        if open + 1 == mid - 1 || !is_url(&url) {
+            return false;
+        }
+        self.checkpoint();
+        let link = link_to(&url);
+        let text = &mut self.edit(at.b).text;
+        text.drain(mid - 1..at.c);
+        text.remove(open);
+        text[open..mid - 2].iter_mut().for_each(|c| c.l = link);
+        self.done(pos(at.b, mid - 2));
+        true
+    }
+
+    // ------------------------------------------------------------ links
+
+    /// The whole link the text at `p` belongs to, if any.
+    pub fn link_around(&self, p: Pos) -> Option<(Pos, Pos, String)> {
+        let found = links(&self.block(p.b).text).into_iter().find(|&(a, z, _)| (a..=z).contains(&p.c))?;
+        Some((pos(p.b, found.0), pos(p.b, found.1), found.2))
+    }
+
+    /// Whether the selection holds text that can be a link.
+    pub fn can_link(&self) -> bool {
+        self.selected_text().iter().any(|&(i, a, z)| self.block(i).text[a..z].iter().any(|c| !c.c.is_whitespace()))
+    }
+
+    /// Address the selection links to, if all of it leads to the same place.
+    pub fn selected_link(&self) -> Option<String> {
+        let all = self.selected_text();
+        let mut found = all.iter().flat_map(|&(i, a, z)| &self.block(i).text[a..z]).map(|c| c.l);
+        let first = found.next().filter(|&l| l != 0)?;
+        found.all(|l| l == first).then(|| address(first).to_string())
+    }
+
+    /// Links the selected text to an address, or nowhere, and goes on after it.
+    pub fn set_link(&mut self, url: Option<&str>) {
+        let link = url.map_or(0, link_to);
+        self.checkpoint();
+        for (i, a, z) in self.selected_text() {
+            self.edit(i).text[a..z].iter_mut().for_each(|c| c.l = link);
+        }
+        let end = self.selection().map_or(self.caret, |s| s.1);
+        self.done(end);
+    }
+
+    /// Block and characters of every selected piece of text that may carry styles.
+    fn selected_text(&self) -> Vec<(usize, usize, usize)> {
+        let Some((a, z)) = self.selection() else { return Vec::new() };
+        let blocks = (a.b..=z.b).filter(|&i| self.block(i).kind.is_styled());
+        blocks.map(|i| (i, if i == a.b { a.c } else { 0 }, if i == z.b { z.c } else { self.len(i) })).collect()
+    }
+
     // ------------------------------------------------------------ structure
 
     fn insert_after(&mut self, i: usize, block: Block) {
@@ -316,7 +436,7 @@ impl Editor {
                 // Carry the indentation of the current line over to the next one.
                 let start = b.text[..at.c].iter().rposition(|c| c.c == '\n').map_or(0, |i| i + 1);
                 let ws = b.text[start..at.c].iter().take_while(|c| matches!(c.c, ' ' | '\t'));
-                let mut ins = vec![Ch { c: '\n', s: 0 }];
+                let mut ins = vec![Ch { c: '\n', s: 0, l: 0 }];
                 ins.extend(ws);
                 let c = at.c + ins.len();
                 self.edit(at.b).text.splice(at.c..at.c, ins);
@@ -389,8 +509,8 @@ impl Editor {
         self.checkpoint();
         self.remove_selection();
         self.leave_solid();
-        let (at, s) = (self.caret, self.typing_style());
-        let ins: Vec<Ch> = text.chars().map(|c| Ch { c, s: if c == '\n' { s & !CODE } else { s } }).collect();
+        let (at, s, l) = (self.caret, self.typing_style(), self.typing_link());
+        let ins: Vec<Ch> = text.chars().map(|c| Ch { c, s: if c == '\n' { s & !CODE } else { s }, l }).collect();
         let c = at.c + ins.len();
         self.edit(at.b).text.splice(at.c..at.c, ins);
         self.done(pos(at.b, c));
@@ -503,7 +623,7 @@ impl Editor {
             b.lang.clear();
         }
         if !to.is_styled() {
-            b.text.iter_mut().for_each(|c| c.s = 0);
+            b.text.iter_mut().for_each(|c| (c.s, c.l) = (0, 0));
         }
         self.pending = None;
         self.done(self.caret);
@@ -864,7 +984,7 @@ impl Editor {
 /// Adds text to a block, dropping styles the block cannot hold.
 fn append(to: &mut Block, text: Vec<Ch>) {
     let styled = to.kind.is_styled();
-    to.text.extend(text.into_iter().map(|c| if styled { c } else { Ch { s: 0, ..c } }));
+    to.text.extend(text.into_iter().map(|c| if styled { c } else { Ch { s: 0, l: 0, ..c } }));
 }
 
 fn is_word(c: char) -> bool {
