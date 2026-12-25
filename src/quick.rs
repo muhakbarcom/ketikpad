@@ -73,7 +73,7 @@ pub fn show_tray(hwnd: HWND) {
         let size = GetSystemMetrics(SM_CXSMICON).max(16);
         let icon = make_icon(size);
         t.hIcon = icon.unwrap_or_default();
-        copy_text(&mut t.szTip, "SlashPad");
+        copy_text(&mut t.szTip, "Ketikpad");
         let _ = Shell_NotifyIconW(NIM_ADD, &t);
         if let Some(icon) = icon {
             let _ = DestroyIcon(icon);
@@ -222,7 +222,7 @@ fn hide(hwnd: HWND, cell: Cell) {
             t.uFlags = NIF_INFO;
             t.dwInfoFlags = NIIF_NONE;
             let key = win.app.hotkey().map_or("", |n| HOTKEYS[n]);
-            copy_text(&mut t.szInfoTitle, "SlashPad is still here");
+            copy_text(&mut t.szInfoTitle, "Ketikpad is still here");
             copy_text(&mut t.szInfo, &format!("Press {key} to write something down. Right-click this icon to quit."));
             let _ = Shell_NotifyIconW(NIM_MODIFY, &t);
         }
@@ -276,10 +276,10 @@ pub fn tray_menu(hwnd: HWND, hotkey: Option<usize>) -> Option<usize> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         let quick = format!("Quick note\t{}", hotkey.map_or("", |n| HOTKEYS[n]));
-        let _ = AppendMenuW(menu, MF_STRING, OPEN, w!("Open SlashPad"));
+        let _ = AppendMenuW(menu, MF_STRING, OPEN, w!("Open Ketikpad"));
         let _ = AppendMenuW(menu, MF_STRING, SMALL + 10, &HSTRING::from(quick));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, QUIT, w!("Quit SlashPad"));
+        let _ = AppendMenuW(menu, MF_STRING, QUIT, w!("Quit Ketikpad"));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         // Without this the menu would stay open after a click elsewhere.

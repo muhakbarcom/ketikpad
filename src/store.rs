@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn pages_live_as_markdown_and_deleting_is_recoverable() {
-        let dir = std::env::temp_dir().join(format!("slash-pad-store-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ketikpad-store-{}", std::process::id()));
         let mut s = Store::open(dir.clone()).unwrap();
         assert_eq!(s.pages.len(), 1);
         s.create("# Groceries\n\n- milk\n").unwrap();
@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn deleted_pages_come_back_with_the_subpages_deleted_with_them() {
-        let dir = std::env::temp_dir().join(format!("slash-pad-trash-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ketikpad-trash-{}", std::process::id()));
         let mut s = Store::open(dir.clone()).unwrap();
         for name in ["Leaf", "Early", "Child", "Top"] {
             s.create(&format!("# {name}\n")).unwrap();
@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn moved_pages_keep_their_place() {
-        let dir = std::env::temp_dir().join(format!("slash-pad-order-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ketikpad-order-{}", std::process::id()));
         let mut s = Store::open(dir.clone()).unwrap();
         for name in ["C", "B", "A"] {
             s.create(&format!("# {name}\n")).unwrap();
@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn pages_nest_and_never_inside_themselves() {
-        let dir = std::env::temp_dir().join(format!("slash-pad-tree-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ketikpad-tree-{}", std::process::id()));
         let mut s = Store::open(dir.clone()).unwrap();
         for name in ["C", "B", "A"] {
             s.create(&format!("# {name}\n")).unwrap();

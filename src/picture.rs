@@ -122,7 +122,7 @@ pub fn ending(path: &Path) -> io::Result<String> {
     if crate::model::is_picture_file(&format!("x.{end}")) && size(path).is_some() {
         return Ok(end);
     }
-    Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name} is not a picture SlashPad can show")))
+    Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name} is not a picture Ketikpad can show")))
 }
 
 #[cfg(test)]
@@ -138,7 +138,7 @@ mod tests {
             let _ = DeleteObject(bitmap.into());
             png
         };
-        let path = std::env::temp_dir().join(format!("slash-pad-bitmap-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("ketikpad-bitmap-{}.png", std::process::id()));
         std::fs::write(&path, &png).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
         assert_eq!(size(&path), Some((3, 2)));
@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn photos_are_shown_the_right_way_up() {
-        let path = std::env::temp_dir().join(format!("slash-pad-turned-{}.jpg", std::process::id()));
+        let path = std::env::temp_dir().join(format!("ketikpad-turned-{}.jpg", std::process::id()));
         std::fs::write(&path, include_bytes!("turned.jpg")).unwrap();
         assert_eq!(size(&path), Some((8, 16)));
         let (mut w, mut h) = (0, 0);

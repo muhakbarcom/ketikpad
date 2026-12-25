@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- **SlashPad is now Ketikpad.** "Ketik" is Indonesian for "type". Several other apps were already called SlashPad.
+- Your pages come along: `Documents\SlashPad` becomes `Documents\Ketikpad` the first time this version starts. If you back up or sync that folder, point it at the new name.
+- "Start with Windows" and all your settings stay as they were. If you updated from inside the app, the file is still called `slash-pad.exe`; you can rename it while the app is closed.
+
 ## 0.4.0
 
 - **Today**: `Ctrl + J` opens a page for today, ready to write. Days are kept together under "Daily notes".

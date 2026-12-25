@@ -26,14 +26,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd target/release
-          sha256sum slash-pad.exe > slash-pad.exe.sha256
+          # SlashPad, as the app was called up to 0.4, updates itself from a file by its old name.
+          cp ketikpad.exe slash-pad.exe
+          for f in ketikpad slash-pad; do sha256sum $f.exe > $f.exe.sha256; done
           # The app reads CHANGELOG.md from the latest release to learn about new versions.
           cp ../../CHANGELOG.md .
           {
-            echo "Download slash-pad.exe and run it. For 64-bit Windows only."
+            echo "Download ketikpad.exe and run it. For 64-bit Windows only."
             echo
             awk '/^## /{n++; next} n==1' CHANGELOG.md
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" slash-pad.exe slash-pad.exe.sha256 CHANGELOG.md \
-            --repo "$GITHUB_REPOSITORY" --title "SlashPad $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" ketikpad.exe ketikpad.exe.sha256 \
+            slash-pad.exe slash-pad.exe.sha256 CHANGELOG.md \
+            --repo "$GITHUB_REPOSITORY" --title "Ketikpad $GITHUB_REF_NAME" \
             --notes-file notes.md

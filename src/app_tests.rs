@@ -1,6 +1,6 @@
 //! Drives the whole app the way a person would, without a window.
 //!
-//! Set `SLASHPAD_SHOTS` to a folder to also get a bitmap of each painted step.
+//! Set `KETIKPAD_SHOTS` to a folder to also get a bitmap of each painted step.
 //! Nothing here touches the real clipboard.
 
 use super::*;
@@ -28,7 +28,7 @@ impl Rig {
     }
 
     fn welcome(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("slash-pad-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ketikpad-{name}-{}", std::process::id()));
         let store = Store::open(dir.clone()).unwrap();
         let mut app = App::new(HWND::default(), store, false).unwrap();
         app.view.resize(1500, 1050, 1.5);
@@ -83,7 +83,7 @@ impl Rig {
 
     fn shot(&mut self, name: &str) {
         self.paint();
-        let Ok(dir) = std::env::var("SLASHPAD_SHOTS") else { return };
+        let Ok(dir) = std::env::var("KETIKPAD_SHOTS") else { return };
         let (w, h, px) = self.app.view.canvas().pixels();
         let mut out = b"BM".to_vec();
         out.extend((54 + px.len() as u32).to_le_bytes());
@@ -141,12 +141,12 @@ fn everything_is_saved_and_found_again() {
     r.typing("ship");
     r.shot("search");
     r.key(VK_RETURN, NONE);
-    assert_eq!(r.app.title(), "Launch - SlashPad");
+    assert_eq!(r.app.title(), "Launch - Ketikpad");
 
     r.key(VK_K, CTRL);
     r.typing("welcome");
     r.key(VK_RETURN, NONE);
-    assert_eq!(r.app.title(), "Welcome to SlashPad - SlashPad");
+    assert_eq!(r.app.title(), "Welcome to Ketikpad - Ketikpad");
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn deleting_the_open_page_does_not_bring_it_back() {
     assert!(r.app.save());
     assert_eq!((r.app.store.pages.len(), r.app.error.as_deref()), (1, None));
     r.app.trash_page(0);
-    assert_eq!((r.app.store.pages.len(), r.app.title().as_str()), (1, "Untitled - SlashPad"));
+    assert_eq!((r.app.store.pages.len(), r.app.title().as_str()), (1, "Untitled - Ketikpad"));
     assert_eq!(fs::read_dir(r.dir.join("trash")).unwrap().count(), 2);
 }
 
@@ -333,7 +333,7 @@ fn breadcrumb_leads_back_up_and_pages_can_move() {
     assert_eq!(names(&r, r.app.store.path(r.app.page)), ["Proyek", "Kebun", "PANEN"]);
     r.shot("crumbs");
     r.click(r.at(Hit::Crumb(1)));
-    assert_eq!(r.app.title(), "Kebun - SlashPad");
+    assert_eq!(r.app.title(), "Kebun - Ketikpad");
 
     // Collapse and expand in the side bar.
     let rows = r.app.store.tree().len();
@@ -343,7 +343,7 @@ fn breadcrumb_leads_back_up_and_pages_can_move() {
     r.click(r.at(Hit::PageToggle(2)));
 
     // Move PANEN out to the top level, then into the welcome page.
-    for (keys, path) in [("", vec!["PANEN"]), ("welcome", vec!["Welcome to SlashPad", "PANEN"])] {
+    for (keys, path) in [("", vec!["PANEN"]), ("welcome", vec!["Welcome to Ketikpad", "PANEN"])] {
         r.click(r.at(Hit::Page(0)));
         r.click(r.at(Hit::PageMenu(0)));
         r.shot("page-menu");
@@ -355,7 +355,7 @@ fn breadcrumb_leads_back_up_and_pages_can_move() {
     // A page cannot be offered itself or its own subpages as a home.
     r.app.open_search(Menu::Move(2));
     let offered: Vec<_> = r.app.popup.as_ref().unwrap().1.items.iter().map(|i| i.title.as_str()).collect();
-    assert_eq!(offered, ["PANEN", "Welcome to SlashPad"]);
+    assert_eq!(offered, ["PANEN", "Welcome to Ketikpad"]);
 }
 
 #[test]
@@ -363,11 +363,11 @@ fn subpages_are_linked_from_the_text() {
     let mut r = Rig::new("links");
     r.key(VK_UP, NONE);
     r.typing("Home\nfirst\n/page\n");
-    assert_eq!(r.app.title(), "Untitled - SlashPad", "a new linked page opens at once");
+    assert_eq!(r.app.title(), "Untitled - Ketikpad", "a new linked page opens at once");
     r.typing("Child");
     let child = r.app.store.pages[r.app.page].file.clone();
     r.key(VK_LEFT, Mods { ctrl: false, shift: false, alt: true });
-    assert_eq!(r.app.title(), "Home - SlashPad");
+    assert_eq!(r.app.title(), "Home - Ketikpad");
     assert!(r.app.dirty(), "the link still has the page's old name");
     r.app.save();
     assert_eq!(r.app.store.read(r.app.page).unwrap(), format!("# Home\n\nfirst\n\n[Child]({child})\n\n<br>\n"));
@@ -389,26 +389,26 @@ fn subpages_are_linked_from_the_text() {
     assert_eq!(r.rows().iter().filter(|b| b.0 == Kind::Page).count(), 2);
     r.shot("links");
     r.click(r.at(Hit::Child(loose[0])));
-    assert_eq!(r.app.title(), "Loose - SlashPad");
+    assert_eq!(r.app.title(), "Loose - Ketikpad");
     r.click(r.at(Hit::Back));
 
     // Click, middle click and Enter all follow a link.
     r.click(r.at(Hit::Link(2)));
-    assert_eq!(r.app.title(), "Child - SlashPad");
+    assert_eq!(r.app.title(), "Child - Ketikpad");
     r.click(r.at(Hit::Back));
     r.app.ed.move_to(pos(3, 0), false);
     r.key(VK_RETURN, NONE);
-    assert_eq!(r.app.title(), "Welcome to SlashPad - SlashPad");
+    assert_eq!(r.app.title(), "Welcome to Ketikpad - Ketikpad");
     r.click(r.at(Hit::Back));
     let (x, y) = r.at(Hit::Link(2));
     r.app.on_middle_click(x, y);
     r.paint();
-    assert_eq!((r.app.tabs.len(), r.app.title().as_str()), (2, "Child - SlashPad"));
+    assert_eq!((r.app.tabs.len(), r.app.title().as_str()), (2, "Child - Ketikpad"));
 
     // Deleting the page leaves its name in the link.
     r.app.trash_page(r.app.page);
     r.paint();
-    assert_eq!(r.app.title(), "Home - SlashPad");
+    assert_eq!(r.app.title(), "Home - Ketikpad");
     r.click(r.at(Hit::Link(2)));
     assert!(r.app.popup.is_some(), "it offers to bring the page back");
     r.key(VK_ESCAPE, NONE);
@@ -431,25 +431,25 @@ fn pages_are_dragged_into_place_in_the_side_bar() {
         r.app.on_mouse_up();
         r.paint();
     };
-    assert_eq!(tree(&r), ["0Proyek", "1Kebun", "2PANEN", "0Welcome to SlashPad"]);
-    drag(&mut r, "Welcome to SlashPad", "Proyek", 0.0);
-    assert_eq!(tree(&r), ["0Proyek", "1Kebun", "2PANEN", "1Welcome to SlashPad"]);
-    drag(&mut r, "Welcome to SlashPad", "Proyek", -12.0);
-    assert_eq!(tree(&r), ["0Welcome to SlashPad", "0Proyek", "1Kebun", "2PANEN"]);
+    assert_eq!(tree(&r), ["0Proyek", "1Kebun", "2PANEN", "0Welcome to Ketikpad"]);
+    drag(&mut r, "Welcome to Ketikpad", "Proyek", 0.0);
+    assert_eq!(tree(&r), ["0Proyek", "1Kebun", "2PANEN", "1Welcome to Ketikpad"]);
+    drag(&mut r, "Welcome to Ketikpad", "Proyek", -12.0);
+    assert_eq!(tree(&r), ["0Welcome to Ketikpad", "0Proyek", "1Kebun", "2PANEN"]);
     drag(&mut r, "PANEN", "Proyek", 12.0);
-    assert_eq!(tree(&r), ["0Welcome to SlashPad", "0Proyek", "1PANEN", "1Kebun"]);
+    assert_eq!(tree(&r), ["0Welcome to Ketikpad", "0Proyek", "1PANEN", "1Kebun"]);
     drag(&mut r, "Proyek", "Kebun", 0.0);
     assert_eq!(tree(&r).len(), 4, "a page cannot go into its own subpage");
     drag(&mut r, "PANEN", "Kebun", 200.0);
-    assert_eq!(tree(&r), ["0Welcome to SlashPad", "0Proyek", "1Kebun", "0PANEN"]);
+    assert_eq!(tree(&r), ["0Welcome to Ketikpad", "0Proyek", "1Kebun", "0PANEN"]);
     // The open page is still the same one, and a plain click still opens.
-    assert_eq!((r.app.title().as_str(), r.app.store.pages[r.app.page].title.as_str()), ("PANEN - SlashPad", "PANEN"));
+    assert_eq!((r.app.title().as_str(), r.app.store.pages[r.app.page].title.as_str()), ("PANEN - Ketikpad", "PANEN"));
     r.typing("!");
     r.app.save();
     let again = Store::open(r.dir.clone()).unwrap();
     assert_eq!(again.tree().iter().map(|b| again.pages[b.page].title.as_str()).collect::<Vec<_>>()[3], "PANEN!");
     r.click(r.at(Hit::Page(r.app.store.tree()[0].page)));
-    assert_eq!(r.app.title(), "Welcome to SlashPad - SlashPad");
+    assert_eq!(r.app.title(), "Welcome to Ketikpad - Ketikpad");
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn narrow_windows_shorten_the_breadcrumb() {
     r.shot("narrow");
     r.click(r.at(Hit::MoreCrumbs));
     r.click(r.at(Hit::PopupRow(0)));
-    assert_eq!(r.app.title(), "Proyek - SlashPad");
+    assert_eq!(r.app.title(), "Proyek - Ketikpad");
 }
 
 #[test]
@@ -474,7 +474,7 @@ fn tabs_keep_their_place_and_undo_history() {
     r.shot("new-tab");
     r.typing("welcome");
     r.key(VK_RETURN, NONE);
-    assert_eq!((r.app.tabs.len(), r.app.tab, r.app.title().as_str()), (2, 1, "Welcome to SlashPad - SlashPad"));
+    assert_eq!((r.app.tabs.len(), r.app.tab, r.app.title().as_str()), (2, 1, "Welcome to Ketikpad - Ketikpad"));
     r.shot("tabs");
     r.key(VK_TAB, CTRL);
     assert_eq!((r.app.tab, r.app.ed.caret, r.rows()[0].2.as_str()), (0, caret, "first"));
@@ -493,11 +493,11 @@ fn tabs_keep_their_place_and_undo_history() {
     let (x, y) = r.at(Hit::Crumb(2));
     r.app.on_middle_click(x, y);
     r.paint();
-    assert_eq!((r.app.tabs.len(), r.app.tab, r.app.title().as_str()), (3, 1, "Proyek - SlashPad"));
+    assert_eq!((r.app.tabs.len(), r.app.tab, r.app.title().as_str()), (3, 1, "Proyek - Ketikpad"));
     let again = App::new(HWND::default(), Store::open(r.dir.clone()).unwrap(), false).unwrap();
-    assert_eq!((again.tabs.len(), again.tab, again.title().as_str()), (3, 1, "Proyek - SlashPad"));
+    assert_eq!((again.tabs.len(), again.tab, again.title().as_str()), (3, 1, "Proyek - Ketikpad"));
     r.click(r.at(Hit::CloseTab(1)));
-    assert_eq!((r.app.tabs.len(), r.app.title().as_str()), (2, "Welcome to SlashPad - SlashPad"));
+    assert_eq!((r.app.tabs.len(), r.app.title().as_str()), (2, "Welcome to Ketikpad - Ketikpad"));
     r.click(r.at(Hit::Tab(0)));
     r.key(VK_W, CTRL);
     assert_eq!((r.app.tabs.len(), r.app.request), (1, None));
@@ -515,7 +515,7 @@ fn a_tab_behind_closes_without_coming_to_the_front() {
     r.app.on_mouse_move(x, y);
     r.paint();
     r.click(r.at(Hit::CloseTab(0)));
-    assert_eq!((r.app.tabs.len(), r.app.tab, r.app.title().as_str()), (1, 0, "Welcome to SlashPad - SlashPad"));
+    assert_eq!((r.app.tabs.len(), r.app.tab, r.app.title().as_str()), (1, 0, "Welcome to Ketikpad - Ketikpad"));
 }
 
 #[test]
@@ -530,9 +530,9 @@ fn back_and_forward_retrace_the_steps_of_each_tab() {
     assert!(r.app.view.find_hit(Hit::Forward).is_none());
     r.click(r.at(Hit::Back));
     r.shot("history");
-    assert_eq!(r.app.title(), "Kebun - SlashPad");
+    assert_eq!(r.app.title(), "Kebun - Ketikpad");
     r.key(VK_LEFT, ALT);
-    assert_eq!((r.app.title().as_str(), r.app.ed.caret), ("PANEN - SlashPad", caret));
+    assert_eq!((r.app.title().as_str(), r.app.ed.caret), ("PANEN - Ketikpad", caret));
     r.key(VK_Z, CTRL);
     assert_eq!(r.rows()[0].2, "", "undo still works after coming back");
 
@@ -543,7 +543,7 @@ fn back_and_forward_retrace_the_steps_of_each_tab() {
     r.key(VK_1, CTRL);
     r.app.on_side_button(false);
     r.app.on_side_button(false);
-    assert_eq!(r.app.title(), "Proyek - SlashPad");
+    assert_eq!(r.app.title(), "Proyek - Ketikpad");
     r.app.trash_page(1);
     r.paint();
     assert!(r.app.view.find_hit(Hit::Back).is_some(), "the pages it was made from are still there");
@@ -574,7 +574,7 @@ fn tabs_can_be_dragged_into_another_order() {
     r.paint();
     r.app.on_mouse_up();
     r.paint();
-    assert_eq!((order(&r), r.app.title().as_str()), (vec!["Kebun".into(), "Proyek".into(), "PANEN".into()], "PANEN - SlashPad"));
+    assert_eq!((order(&r), r.app.title().as_str()), (vec!["Kebun".into(), "Proyek".into(), "PANEN".into()], "PANEN - Ketikpad"));
     let again = App::new(HWND::default(), Store::open(r.dir.clone()).unwrap(), false).unwrap();
     assert_eq!((again.tabs[2].file.as_str(), again.tab), (r.app.tabs[2].file.as_str(), 2));
 }
@@ -620,7 +620,7 @@ fn deleting_a_page_takes_its_subpages_and_their_tabs() {
     r.app.trash_page(2);
     r.paint();
     assert_eq!((r.app.store.pages.len(), r.app.tabs.len(), r.app.tab), (1, 1, 0));
-    assert_eq!(r.app.title(), "Welcome to SlashPad - SlashPad");
+    assert_eq!(r.app.title(), "Welcome to Ketikpad - Ketikpad");
     assert!(r.app.save());
     assert_eq!(fs::read_dir(r.dir.join("trash")).unwrap().count(), 3);
     assert_eq!((r.app.store.pages.len(), r.app.error.as_deref()), (1, None));
@@ -836,7 +836,7 @@ fn find_starts_from_the_selection_and_follows_the_page() {
     // A new page is for writing in, even with the bar still open.
     r.key(VK_N, CTRL);
     r.typing("beta");
-    assert_eq!((r.app.title().as_str(), found(&r).0), ("beta - SlashPad", 1));
+    assert_eq!((r.app.title().as_str(), found(&r).0), ("beta - Ketikpad", 1));
 }
 
 #[test]
@@ -861,7 +861,7 @@ fn deleted_pages_can_be_restored_or_removed_for_good() {
     r.key(VK_RETURN, NONE);
     r.shot("trash-page");
     r.key(VK_RETURN, NONE);
-    assert_eq!((r.app.title().as_str(), r.app.store.pages.len()), ("Garden - SlashPad", 3));
+    assert_eq!((r.app.title().as_str(), r.app.store.pages.len()), ("Garden - Ketikpad", 3));
     assert_eq!(r.app.store.subtree(r.app.page).len(), 2);
 
     // A link to a deleted page offers to bring it back.
@@ -901,7 +901,7 @@ fn a_new_version_is_announced_and_its_changes_shown() {
     // Knowing about it already, opening the panel asks nobody.
     r.click(r.at(Hit::Updates));
     let p = r.app.panel().unwrap();
-    assert_eq!((p.title.as_str(), p.button), ("SlashPad 99.0.0 is available", Some("Update now")));
+    assert_eq!((p.title.as_str(), p.button), ("Ketikpad 99.0.0 is available", Some("Update now")));
     let notes: Vec<String> = p.notes.iter().map(|b| b.plain()).collect();
     assert_eq!(notes, ["99.0.0", "Tables: type /table to add one.", "Faster start."]);
     r.shot("update-available");
@@ -942,7 +942,7 @@ fn checks_nobody_asked_for_stay_quiet() {
 #[test]
 fn updating_saves_swaps_the_exe_and_greets_afterwards() {
     let mut r = Rig::new("updates-install");
-    let exe = r.dir.join("SlashPad.exe");
+    let exe = r.dir.join("Ketikpad.exe");
     fs::write(&exe, "running").unwrap();
     r.app.updates.exe = exe.clone();
     r.app.updates.pretend(Ok(NEWER));
@@ -953,7 +953,7 @@ fn updating_saves_swaps_the_exe_and_greets_afterwards() {
     assert!(matches!(r.app.updates.state, State::Failed(_)) && !r.app.restart);
     assert_eq!(fs::read_to_string(&exe).unwrap(), "running");
 
-    fs::write(r.dir.join("SlashPad.exe.new"), "new").unwrap();
+    fs::write(r.dir.join("Ketikpad.exe.new"), "new").unwrap();
     r.app.updates.state = State::Ready;
     r.app.updates_changed();
     assert!(r.app.restart && r.app.request == Some(Request::Close) && !r.app.dirty());

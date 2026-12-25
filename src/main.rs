@@ -1,4 +1,4 @@
-//! SlashPad: a lightweight, native notepad for Windows that types like Notion.
+//! Ketikpad: a lightweight, native notepad for Windows that types like Notion.
 #![windows_subsystem = "windows"]
 
 mod app;
@@ -17,7 +17,10 @@ mod update;
 mod view;
 
 use app::{App, Cursor, Mods, Request};
-use std::{cell::RefCell, path::PathBuf};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+};
 use store::Store;
 use windows::{
     core::*,
@@ -34,6 +37,8 @@ const TIMER_CARET: usize = 2;
 const TIMER_TIP: usize = 3;
 /// Posted to ourselves to ask for picture files.
 const WM_PICK: u32 = WM_APP + 2;
+/// The app was called SlashPad up to 0.4. This and the mark in `main` keep that name, so that
+/// an old copy and a new one never write to the same pages.
 const CLASS: PCWSTR = w!("SlashPadWindow");
 
 struct Window {
@@ -404,7 +409,7 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             if !app.save() {
                 let text = w!("This page could not be saved. Close anyway and lose the latest changes?");
-                if MessageBoxW(Some(hwnd), text, w!("SlashPad"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
+                if MessageBoxW(Some(hwnd), text, w!("Ketikpad"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
                     app.restart = false;
                     win.quit = false;
                     win.sync(hwnd);
@@ -458,9 +463,9 @@ fn system_dark() -> bool {
     light == 0
 }
 
-/// `SLASHPAD_DATA`, else a `data` folder next to the exe (portable use), else Documents\SlashPad.
+/// `KETIKPAD_DATA`, else a `data` folder next to the exe (portable use), else Documents\Ketikpad.
 fn data_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("SLASHPAD_DATA") {
+    if let Some(dir) = std::env::var_os("KETIKPAD_DATA") {
         return Some(dir.into());
     }
     let beside = std::env::current_exe().ok()?.with_file_name("data");
@@ -471,8 +476,21 @@ fn data_dir() -> Option<PathBuf> {
         let path = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?;
         let dir = path.to_string().ok();
         CoTaskMemFree(Some(path.0 as _));
-        Some(PathBuf::from(dir?).join("SlashPad"))
+        Some(pages_in(Path::new(&dir?)))
     }
+}
+
+/// The folder for pages in Documents. The one from when the app was called SlashPad is renamed;
+/// if that is not possible right now it is used as it is, and the next start tries again.
+fn pages_in(documents: &Path) -> PathBuf {
+    let (old, new) = (documents.join("SlashPad"), documents.join("Ketikpad"));
+    // Other programs go by the old name too, so look for something of ours in it.
+    let ours = |e: std::fs::DirEntry| e.file_name() == "settings.txt" || e.path().extension().is_some_and(|x| x == "md");
+    let moves = !new.exists() && std::fs::read_dir(&old).is_ok_and(|d| d.flatten().any(ours));
+    if moves && std::fs::rename(&old, &new).is_err() {
+        return old;
+    }
+    new
 }
 
 /// Draws the app icon, a white slash on a dark rounded tile, so no .ico file is needed.
@@ -517,7 +535,7 @@ fn make_icon(size: i32) -> Option<HICON> {
 
 fn fail(text: &str) {
     unsafe {
-        MessageBoxW(None, &HSTRING::from(text), w!("SlashPad"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(text), w!("Ketikpad"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -528,7 +546,7 @@ fn main() -> Result<()> {
         let mutex = CreateMutexW(None, false, w!("Local\\SlashPadSingleInstance"))?;
         let running = GetLastError() == ERROR_ALREADY_EXISTS;
         // A copy that was given its own folder cannot clash.
-        if running && std::env::var_os("SLASHPAD_DATA").is_none() {
+        if running && std::env::var_os("KETIKPAD_DATA").is_none() {
             if let Some(other) = FindWindowW(CLASS, None).ok().filter(|_| !quiet) {
                 let mut id = 0;
                 GetWindowThreadProcessId(other, Some(&mut id));
@@ -575,7 +593,7 @@ fn main() -> Result<()> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             CLASS,
-            w!("SlashPad"),
+            w!("Ketikpad"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -589,7 +607,7 @@ fn main() -> Result<()> {
 
         let mut app = App::new(hwnd, store, system_dark())?;
         // Windows would start a copy that was given its own folder without telling it which.
-        if std::env::var_os("SLASHPAD_DATA").is_none() {
+        if std::env::var_os("KETIKPAD_DATA").is_none() {
             autostart::repair(&exe);
             app.autostart = Some(autostart::is_on());
         }
@@ -651,10 +669,47 @@ fn main() -> Result<()> {
             let _ = CloseHandle(mutex);
             if let Err(e) = std::process::Command::new(&exe).spawn() {
                 let back = update::undo_swap(&exe).is_ok();
-                let now = if back { "The previous version is back in place." } else { "Please download SlashPad again." };
+                let now = if back { "The previous version is back in place." } else { "Please download Ketikpad again." };
                 fail(&format!("The new version could not be started: {e}\n{now}"));
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pages_in;
+    use std::fs;
+
+    #[test]
+    fn pages_move_to_the_new_folder_once() {
+        let dir = std::env::temp_dir().join(format!("ketikpad-documents-{}", std::process::id()));
+        let (old, new) = (dir.join("SlashPad"), dir.join("Ketikpad"));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(pages_in(&dir), new, "a first start");
+        // A folder of another program by that name is left alone.
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("theirs.txt"), "x").unwrap();
+        assert_eq!(pages_in(&dir), new);
+        assert!(old.exists() && !new.exists());
+        fs::create_dir_all(old.join("images")).unwrap();
+        fs::write(old.join("images/1.png"), "picture").unwrap();
+        fs::write(old.join("1.md"), "# Mine").unwrap();
+        // While a file is open, the pages are found either way.
+        let busy = fs::File::open(old.join("1.md")).unwrap();
+        let first = pages_in(&dir);
+        assert_eq!(fs::read_to_string(first.join("1.md")).unwrap(), "# Mine");
+        drop(busy);
+        assert_eq!(pages_in(&dir), new);
+        assert_eq!(fs::read_to_string(new.join("1.md")).unwrap(), "# Mine");
+        assert_eq!(fs::read_to_string(new.join("images/1.png")).unwrap(), "picture");
+        assert!(!old.exists());
+        // Never on top of pages that are already there.
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("2.md"), "# Later").unwrap();
+        assert_eq!(pages_in(&dir), new);
+        assert!(old.join("2.md").exists() && !new.join("2.md").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

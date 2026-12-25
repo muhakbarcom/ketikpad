@@ -769,11 +769,11 @@ impl App {
     fn panel(&self) -> Option<Panel> {
         let scroll = self.panel?;
         let mut notes = update::CHANGELOG.to_string();
-        let mut title = format!("SlashPad {}", update::VERSION);
+        let mut title = format!("Ketikpad {}", update::VERSION);
         let mut button = Some("Check for updates");
         let mut progress = None;
         if let Some((version, new)) = self.updates.found() {
-            title = format!("SlashPad {version} is available");
+            title = format!("Ketikpad {version} is available");
             notes = new.clone();
             button = Some("Update now");
         }
@@ -781,7 +781,7 @@ impl App {
             State::Idle => String::new(),
             State::Checking => "Checking for updates…".into(),
             State::Latest => "You have the latest version".into(),
-            State::Available => format!("You have {}. SlashPad restarts to finish.", update::VERSION),
+            State::Available => format!("You have {}. Ketikpad restarts to finish.", update::VERSION),
             State::Downloading(percent) => {
                 progress = Some(*percent);
                 format!("Downloading… {percent}%")
@@ -1073,7 +1073,7 @@ impl App {
     }
 
     pub fn title(&self) -> String {
-        format!("{} - SlashPad", page_name(&self.ed.block(0).plain()))
+        format!("{} - Ketikpad", page_name(&self.ed.block(0).plain()))
     }
 
     // ------------------------------------------------------------ popups
@@ -1834,7 +1834,7 @@ impl App {
                     let on = self.store.get("updates") == Some("off");
                     self.store.set("updates", if on { "on" } else { "off" });
                 }
-                Some(Hit::Releases) => shell_open("https://github.com/muhakbarcom/slash-pad/releases/latest"),
+                Some(Hit::Releases) => shell_open("https://github.com/muhakbarcom/ketikpad/releases/latest"),
                 Some(Hit::Chrome) if self.view.in_panel(x, y) => {}
                 _ => self.panel = None,
             }

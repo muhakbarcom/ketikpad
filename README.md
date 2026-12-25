@@ -1,12 +1,12 @@
-# SlashPad for Windows
+# Ketikpad for Windows
 
 **English** · [Bahasa Indonesia](README.id.md)
 
 A free, open-source notepad for Windows that types like Notion: slash commands, Markdown shortcuts, and blocks you can drag. One portable `.exe` of about **700 KB**, no installer, no account, no Electron. Built natively with Rust and Direct2D.
 
-**[Download for Windows](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe)** · [Website](https://muhakbarcom.github.io/slash-pad/)
+**[Download for Windows](https://github.com/muhakbarcom/ketikpad/releases/latest/download/ketikpad.exe)** · [Website](https://muhakbarcom.github.io/ketikpad/)
 
-![SlashPad with tabs, a breadcrumb, nested pages and a page of to-dos](docs/pages-light.png)
+![Ketikpad with tabs, a breadcrumb, nested pages and a page of to-dos](docs/pages-light.png)
 
 ## Features
 
@@ -15,7 +15,7 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 - **Blocks**: text, three headings, bulleted, numbered and to-do lists, toggles, quotes, callouts, code and dividers, all of which can be nested.
 - **Tables**: type `/table` and move through the cells with `Tab` and `Enter`. Add rows and columns along the edges, align them from the menu, or paste cells straight from a spreadsheet.
 - **Pictures**: type `/image`, paste a screenshot or drop files on the page, then drag the edge to resize. They are copied to an `images` folder next to your pages.
-- **Quick notes**: `Ctrl + J` opens today's page, and `Ctrl + M` does so in a small window that stays on top. Pick a shortcut under the note icon to open it from any app; SlashPad then keeps running next to the clock, and can start with Windows if you want.
+- **Quick notes**: `Ctrl + J` opens today's page, and `Ctrl + M` does so in a small window that stays on top. Pick a shortcut under the note icon to open it from any app; Ketikpad then keeps running next to the clock, and can start with Windows if you want.
 - **Drag to rearrange**: hover a line and drag its dots, or click them to duplicate, delete or turn it into something else.
 - **Tabs**: keep several pages open and drag them into order; each remembers its place and undo history, also when you switch back and forth.
 - **Pages inside pages**: nest them as deep as you like; the breadcrumb shows where you are and leads back up. Type `/page` to add a subpage with a link to it, or drag pages in the side bar to nest and reorder them.
@@ -35,8 +35,8 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 
 ## Install
 
-1. Download [`slash-pad.exe`](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe) and run it. The file is not code-signed, so Windows SmartScreen may appear: choose **More info** → **Run anyway**.
-2. Pages are kept in `Documents\SlashPad`. To carry them along with the app instead, create a folder named `data` next to `slash-pad.exe` before starting it.
+1. Download [`ketikpad.exe`](https://github.com/muhakbarcom/ketikpad/releases/latest/download/ketikpad.exe) and run it. The file is not code-signed, so Windows SmartScreen may appear: choose **More info** → **Run anyway**.
+2. Pages are kept in `Documents\Ketikpad`. To carry them along with the app instead, create a folder named `data` next to `ketikpad.exe` before starting it.
 3. From version 0.2.0 on, the app updates itself: use the button at the bottom of the side bar. It asks GitHub for a newer version once a day, which you can turn off there. See the [changelog](CHANGELOG.md).
 
 ## Typing shortcuts
@@ -90,8 +90,8 @@ cargo test
 cargo build --release
 ```
 
-The result is `target/release/slash-pad.exe`.
+The result is `target/release/ketikpad.exe`.
 
 ## License
 
-[MIT](LICENSE). SlashPad is an independent project and is not affiliated with Notion Labs, Inc.
+[MIT](LICENSE). Ketikpad is an independent project and is not affiliated with Notion Labs, Inc.

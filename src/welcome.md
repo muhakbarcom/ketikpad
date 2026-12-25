@@ -1,4 +1,4 @@
-# Welcome to SlashPad
+# Welcome to Ketikpad
 
 A small, native notepad that types like Notion. Everything is saved as you write, as plain Markdown files on your PC.
 

@@ -1,7 +1,7 @@
 //! Looks for a newer release on GitHub, downloads it and swaps it in for the running exe.
 //!
 //! Every release carries `CHANGELOG.md`, whose first heading names the version it belongs to,
-//! `slash-pad.exe`, and `slash-pad.exe.sha256`. Nothing about the user or their pages is sent.
+//! `ketikpad.exe`, and `ketikpad.exe.sha256`. Nothing about the user or their pages is sent.
 
 use std::{
     ffi::OsString,
@@ -26,10 +26,10 @@ pub const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 pub const WM_UPDATE: u32 = WM_APP + 1;
 
 /// Fixed when the app is built, so nothing on the user's PC can point it elsewhere.
-/// Trying out updates needs a build of its own, made with `SLASHPAD_UPDATE_URL` set.
-const RELEASES: &str = match option_env!("SLASHPAD_UPDATE_URL") {
+/// Trying out updates needs a build of its own, made with `KETIKPAD_UPDATE_URL` set.
+const RELEASES: &str = match option_env!("KETIKPAD_UPDATE_URL") {
     Some(url) => url,
-    None => "https://github.com/muhakbarcom/slash-pad/releases",
+    None => "https://github.com/muhakbarcom/ketikpad/releases",
 };
 const DAY: u64 = 86_400;
 
@@ -117,7 +117,7 @@ impl Updater {
         self.state = State::Downloading(0);
         let to = beside(&self.exe, "new");
         self.run(move |tell| {
-            let url = format!("{RELEASES}/download/v{version}/slash-pad.exe");
+            let url = format!("{RELEASES}/download/v{version}/ketikpad.exe");
             let mut last = 0;
             let exe = fetch(&url, 64 << 20, |percent| {
                 if percent != last {
@@ -194,7 +194,7 @@ fn cannot_write(path: &Path, e: io::Error) -> String {
     format!("Could not write to {}: {e}", path.parent().unwrap_or(path).display())
 }
 
-/// `slash-pad.exe.new` for `slash-pad.exe`, whatever the exe is called.
+/// `ketikpad.exe.new` for `ketikpad.exe`, whatever the exe is called.
 fn beside(exe: &Path, what: &str) -> PathBuf {
     let mut name = OsString::from(exe);
     name.push(".");
@@ -288,7 +288,7 @@ fn fetch(url: &str, limit: usize, mut progress: impl FnMut(u32)) -> Result<Vec<u
     let (host, port) = host.split_once(':').unwrap_or((host, if secure { "443" } else { "80" }));
     let port = port.parse().map_err(|_| "Bad address")?;
     unsafe {
-        let session = WinHttpOpen(w!("SlashPad"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        let session = WinHttpOpen(w!("Ketikpad"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         let session = Handle::new(session).map_err(offline)?;
         let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 20_000, 20_000);
         let connection = Handle::new(WinHttpConnect(session.0, &HSTRING::from(host), port, 0)).map_err(offline)?;
@@ -383,14 +383,14 @@ mod tests {
             h.iter().map(|b| format!("{b:02X}")).collect::<String>()
         };
         assert_eq!(hash(b"abc"), "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD");
-        assert!(verify(b"MZ exe", &format!("{} *slash-pad.exe\n", hash(b"MZ exe"))).is_ok());
+        assert!(verify(b"MZ exe", &format!("{} *ketikpad.exe\n", hash(b"MZ exe"))).is_ok());
         assert!(verify(b"MZ exe!", &hash(b"MZ exe")).is_err());
         assert!(verify(b"<html>", &hash(b"<html>")).is_err(), "it has to be a program");
     }
 
     #[test]
     fn swapping_replaces_the_exe_or_leaves_it_alone() {
-        let dir = std::env::temp_dir().join(format!("slash-pad-swap-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ketikpad-swap-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("My notes.exe");
         fs::write(&exe, "one").unwrap();
