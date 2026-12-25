@@ -96,6 +96,38 @@ impl Store {
         Ok(())
     }
 
+    /// Keeps a picture next to the pages and returns its path from there.
+    pub fn add_picture(&self, ending: &str, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<String> {
+        let dir = self.dir.join("images");
+        fs::create_dir_all(&dir)?;
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let names = (0..).map(|n| if n == 0 { format!("{secs}.{ending}") } else { format!("{secs}-{n}.{ending}") });
+        let name = names.into_iter().find(|n| !dir.join(n).exists()).unwrap_or_default();
+        write(&dir.join(&name))?;
+        Ok(format!("images/{name}"))
+    }
+
+    /// Deletes those of these pictures that no page shows any more, not even one in the trash.
+    fn drop_pictures(&self, mut files: Vec<String>) -> io::Result<()> {
+        files.retain(|f| f.starts_with("images/"));
+        for dir in [self.dir.clone(), self.dir.join("trash")] {
+            for entry in fs::read_dir(dir).into_iter().flatten() {
+                let path = entry?.path();
+                if !files.is_empty() && path.extension().is_some_and(|e| e == "md") {
+                    let used = pictures_in(&fs::read_to_string(path)?);
+                    files.retain(|f| !used.iter().any(|u| u.eq_ignore_ascii_case(f)));
+                }
+            }
+        }
+        for f in files {
+            match fs::remove_file(self.dir.join(f)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn index(&self, file: &str) -> Option<usize> {
         self.pages.iter().position(|p| p.file == file)
     }
@@ -312,8 +344,12 @@ impl Store {
     /// Deletes an entry of the trash with its subpages, or all of them, for good.
     pub fn purge(&mut self, all: &[Trashed], n: Option<usize>) -> io::Result<()> {
         let files = n.map_or_else(|| all.iter().map(|t| t.file.clone()).collect(), |n| self.batch(all, n));
+        let trash = self.dir.join("trash");
+        let texts = files.iter().filter_map(|f| fs::read_to_string(trash.join(f)).ok());
+        let pictures = texts.flat_map(|t| pictures_in(&t)).collect();
         // Innermost first, so a failure halfway leaves the page they are listed under.
-        files.iter().rev().try_for_each(|f| fs::remove_file(self.dir.join("trash").join(f)))
+        files.iter().rev().try_for_each(|f| fs::remove_file(trash.join(f)))?;
+        self.drop_pictures(pictures)
     }
 
     /// Pages whose title (first) or text contains the query, with the matching line.
@@ -326,7 +362,7 @@ impl Store {
             } else if let Ok(text) = self.read(i) {
                 let blocks = markdown::from_page(&text);
                 if let Some(b) = blocks.iter().skip(1).find(|b| b.plain().to_lowercase().contains(&q)) {
-                    bodies.push((i, b.plain().replace('\n', " ")));
+                    bodies.push((i, b.plain().replace(['\n', '\t', crate::table::BREAK], " ")));
                 }
             }
         }
@@ -367,6 +403,10 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     f.sync_all()?;
     drop(f);
     fs::rename(&tmp, path)
+}
+
+fn pictures_in(page: &str) -> Vec<String> {
+    markdown::from_page(page).iter().filter_map(|b| b.image()).map(|i| i.0.to_string()).collect()
 }
 
 #[cfg(test)]

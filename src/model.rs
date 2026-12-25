@@ -37,12 +37,16 @@ pub enum Kind {
     Divider,
     /// A link to another page. Its text stays empty; `Block::link` tells where it goes.
     Page,
+    /// A picture kept next to the pages. Its text stays empty; see `Block::image`.
+    Image,
+    /// See the `table` module.
+    Table,
 }
 
 impl Kind {
     /// Blocks that hold no text and are handled as a whole.
     pub fn is_solid(self) -> bool {
-        matches!(self, Kind::Divider | Kind::Page)
+        matches!(self, Kind::Divider | Kind::Page | Kind::Image)
     }
 
     pub fn is_list(self) -> bool {
@@ -51,7 +55,7 @@ impl Kind {
 
     /// Whether characters in this block may carry inline styles.
     pub fn is_styled(self) -> bool {
-        !matches!(self, Kind::Title | Kind::Code | Kind::Divider | Kind::Page)
+        !matches!(self, Kind::Title | Kind::Code | Kind::Divider | Kind::Page | Kind::Image)
     }
 }
 
@@ -60,7 +64,8 @@ pub struct Block {
     pub kind: Kind,
     pub indent: u8,
     pub text: Vec<Ch>,
-    /// Language of a code block, or `file|title` of a page link. Empty for everything else.
+    /// Language of a code block, `file|title` of a page link, `file|width|description` of a picture,
+    /// or the alignment of a table's columns. Empty for everything else.
     pub lang: String,
 }
 
@@ -76,6 +81,17 @@ impl Block {
     /// File and last known title of the page this block links to.
     pub fn link(&self) -> Option<(&str, &str)> {
         if self.kind == Kind::Page { self.lang.split_once('|') } else { None }
+    }
+
+    /// `width` is 0 for a picture shown at its own size.
+    pub fn picture(indent: u8, file: &str, width: u32, about: &str) -> Self {
+        Self { lang: format!("{file}|{width}|{about}"), ..Self::new(Kind::Image, indent, "") }
+    }
+
+    /// File, width and description of a picture.
+    pub fn image(&self) -> Option<(&str, u32, &str)> {
+        let mut parts = self.lang.splitn(3, '|').filter(|_| self.kind == Kind::Image);
+        Some((parts.next()?, parts.next()?.parse().ok()?, parts.next()?))
     }
 
     pub fn plain(&self) -> String {
@@ -150,6 +166,17 @@ pub fn link_to(url: &str) -> u32 {
 
 pub fn address(link: u32) -> Rc<str> {
     ADDRESSES.with_borrow(|all| all[link as usize - 1].clone())
+}
+
+/// Whether this names a picture inside our own folder. Anything else is left alone, so a page
+/// from elsewhere cannot make us reach out to a server or to other parts of the disk.
+pub fn is_picture_file(path: &str) -> bool {
+    const TYPES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"];
+    let known = path.rsplit_once('.').is_some_and(|(name, t)| !name.is_empty() && TYPES.contains(&t.to_ascii_lowercase().as_str()));
+    known
+        && !path.contains(['\\', ':', '*', '?', '"', '<', '>', '|', '#'])
+        && !path.contains(char::is_control)
+        && path.split('/').all(|part| !part.is_empty() && !part.starts_with('.') && part.trim() == part)
 }
 
 /// Whether this is a complete address that is safe to hand to the browser or mail program.

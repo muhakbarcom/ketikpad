@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SlashPad for Windows: a native notepad that types like Notion, free</title>
-<meta name="description" content="A free, open-source notepad for Windows with slash commands, Markdown shortcuts, nested pages and tabs. One portable 600 KB exe, no account, notes saved as plain .md files.">
+<meta name="description" content="A free, open-source notepad for Windows with slash commands, Markdown shortcuts, nested pages and tabs. One portable 700 KB exe, no account, notes saved as plain .md files.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="SlashPad for Windows: a native notepad that types like Notion, free">
-<meta property="og:description" content="Slash commands, Markdown shortcuts, nested pages and tabs in one 600 KB portable exe. Notes stay on your PC as plain .md files.">
+<meta property="og:description" content="Slash commands, Markdown shortcuts, nested pages and tabs in one 700 KB portable exe. Notes stay on your PC as plain .md files.">
 <meta property="og:url" content="https://muhakbarcom.github.io/slash-pad/">
 <meta property="og:image" content="https://muhakbarcom.github.io/slash-pad/pages-light.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -105,10 +105,10 @@ footer p { font-size: .92rem; max-width: none; }
 <main>
   <div class="hero wrap">
     <h1>The notepad that types like Notion</h1>
-    <p>Slash commands, Markdown shortcuts and blocks you can drag, in a native Windows app of about 600 KB. No account, no Electron, and every page is a plain <code>.md</code> file on your PC.</p>
+    <p>Slash commands, Markdown shortcuts and blocks you can drag, in a native Windows app of about 700 KB. No account, no Electron, and every page is a plain <code>.md</code> file on your PC.</p>
     <div class="actions">
       <a class="button" href="https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe">Download for Windows</a>
-      <span class="note">Portable .exe · about 600 KB · 64-bit Windows · MIT</span>
+      <span class="note">Portable .exe · about 700 KB · 64-bit Windows · MIT</span>
     </div>
     <div class="demo" role="group" aria-label="Interactive SlashPad demo">
       <div class="bar"><span>Try it here</span><button type="button" id="reset">Reset</button></div>
@@ -126,6 +126,10 @@ footer p { font-size: .92rem; max-width: none; }
         <source srcset="pages-dark.png" media="(prefers-color-scheme: dark)">
         <img class="shot" src="pages-light.png" width="1500" height="1050" loading="lazy" alt="SlashPad with three open tabs, a breadcrumb reading Projects / Website relaunch, nested pages in the side bar, and a page with to-dos, a callout and a link to a subpage">
       </picture>
+      <picture>
+        <source srcset="table-dark.png" media="(prefers-color-scheme: dark)">
+        <img class="shot" src="table-light.png" width="1500" height="1050" loading="lazy" alt="A SlashPad page with a picture of hills, a description below it, and a table with days, plans and costs">
+      </picture>
     </div>
   </section>
 
@@ -138,6 +142,9 @@ footer p { font-size: .92rem; max-width: none; }
         <div><h3>Light on your PC</h3><p>A single exe built with Rust and Direct2D. It opened in about 0.2 seconds and used about 13 MB of memory in our tests.</p></div>
         <div><h3>Find anything</h3><p><kbd>Ctrl</kbd> + <kbd>K</kbd> looks through all your pages, <kbd>Ctrl</kbd> + <kbd>F</kbd> finds and replaces in the open one.</p></div>
         <div><h3>Hard to lose things</h3><p>Saved as you type, with undo kept per tab. Deleted pages wait in the trash until you restore them.</p></div>
+        <div><h3>Tables</h3><p>Type <code>/table</code> and fill it with <kbd>Tab</kbd> and <kbd>Enter</kbd>, or paste cells straight from a spreadsheet.</p></div>
+        <div><h3>Pictures</h3><p>Paste a screenshot or drop a photo on the page and drag its edge to resize. The files sit next to your pages.</p></div>
+        <div><h3>Updates in one click</h3><p>The app shows what changed in a new version, installs it and comes back where you left off.</p></div>
     </div>
   </section>
 
@@ -173,7 +180,7 @@ footer p { font-size: .92rem; max-width: none; }
 
   <section class="wrap questions" style="border-top:0">
     <h2>Good to know</h2>
-    <details><summary>Is it a replacement for Notion?</summary><p>For personal notes, maybe. It has no databases, tables, images, sync or sharing. It borrows the way of typing, not the whole workspace.</p></details>
+    <details><summary>Is it a replacement for Notion?</summary><p>For personal notes, maybe. It has no databases, sync or sharing. It borrows the way of typing, not the whole workspace.</p></details>
     <details><summary>Can I bring my existing notes?</summary><p>Yes. Close SlashPad, copy your <code>.md</code> files into <code>Documents\SlashPad</code> and start it again. The first line of a file, if it starts with <code>#</code>, becomes the title.</p></details>
     <details><summary>Are my notes encrypted?</summary><p>No, they are plain text files. Keep passwords and tokens in a password manager.</p></details>
     <details><summary>How do I uninstall it?</summary><p>Delete <code>slash-pad.exe</code>. Your pages stay in <code>Documents\SlashPad</code> until you delete that folder yourself.</p></details>

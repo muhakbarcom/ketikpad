@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SlashPad untuk Windows: notepad native dengan gaya ngetik Notion, gratis</title>
-<meta name="description" content="Notepad gratis dan open-source untuk Windows dengan perintah slash, shortcut Markdown, halaman bertingkat, dan tab. Satu exe portable 600 KB, tanpa akun, catatan disimpan sebagai file .md biasa.">
+<meta name="description" content="Notepad gratis dan open-source untuk Windows dengan perintah slash, shortcut Markdown, halaman bertingkat, dan tab. Satu exe portable 700 KB, tanpa akun, catatan disimpan sebagai file .md biasa.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="SlashPad untuk Windows: notepad native dengan gaya ngetik Notion, gratis">
-<meta property="og:description" content="Perintah slash, shortcut Markdown, halaman bertingkat, dan tab dalam satu exe portable 600 KB. Catatan tetap di PC kamu sebagai file .md biasa.">
+<meta property="og:description" content="Perintah slash, shortcut Markdown, halaman bertingkat, dan tab dalam satu exe portable 700 KB. Catatan tetap di PC kamu sebagai file .md biasa.">
 <meta property="og:url" content="https://muhakbarcom.github.io/slash-pad/id/">
 <meta property="og:image" content="https://muhakbarcom.github.io/slash-pad/pages-light.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -105,10 +105,10 @@ footer p { font-size: .92rem; max-width: none; }
 <main>
   <div class="hero wrap">
     <h1>Notepad dengan gaya ngetik Notion</h1>
-    <p>Perintah slash, shortcut Markdown, dan blok yang bisa digeser, dalam aplikasi Windows native sekitar 600 KB. Tanpa akun, tanpa Electron, dan tiap halaman adalah file <code>.md</code> biasa di PC kamu.</p>
+    <p>Perintah slash, shortcut Markdown, dan blok yang bisa digeser, dalam aplikasi Windows native sekitar 700 KB. Tanpa akun, tanpa Electron, dan tiap halaman adalah file <code>.md</code> biasa di PC kamu.</p>
     <div class="actions">
       <a class="button" href="https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe">Unduh untuk Windows</a>
-      <span class="note">.exe portable · sekitar 600 KB · Windows 64-bit · MIT</span>
+      <span class="note">.exe portable · sekitar 700 KB · Windows 64-bit · MIT</span>
     </div>
     <div class="demo" role="group" aria-label="Demo interaktif SlashPad">
       <div class="bar"><span>Coba di sini</span><button type="button" id="reset">Ulangi</button></div>
@@ -126,6 +126,10 @@ footer p { font-size: .92rem; max-width: none; }
         <source srcset="../pages-dark.png" media="(prefers-color-scheme: dark)">
         <img class="shot" src="../pages-light.png" width="1500" height="1050" loading="lazy" alt="SlashPad dengan tiga tab terbuka, breadcrumb Projects / Website relaunch, halaman bertingkat di sidebar, dan halaman berisi to-do, callout, serta tautan ke subhalaman">
       </picture>
+      <picture>
+        <source srcset="../table-dark.png" media="(prefers-color-scheme: dark)">
+        <img class="shot" src="../table-light.png" width="1500" height="1050" loading="lazy" alt="Halaman SlashPad dengan gambar perbukitan, keterangan di bawahnya, dan tabel berisi hari, rencana, dan biaya">
+      </picture>
     </div>
   </section>
 
@@ -138,6 +142,9 @@ footer p { font-size: .92rem; max-width: none; }
         <div><h3>Ringan di PC</h3><p>Satu exe yang dibuat dengan Rust dan Direct2D. Di pengujian kami, terbuka dalam sekitar 0,2 detik dan memakai memori sekitar 13 MB.</p></div>
         <div><h3>Cari apa saja</h3><p><kbd>Ctrl</kbd> + <kbd>K</kbd> mencari di semua halaman, <kbd>Ctrl</kbd> + <kbd>F</kbd> mencari dan mengganti di halaman yang terbuka.</p></div>
         <div><h3>Catatan tidak mudah hilang</h3><p>Tersimpan sambil ngetik, dengan undo per tab. Halaman yang dihapus menunggu di tempat sampah sampai kamu pulihkan.</p></div>
+        <div><h3>Tabel</h3><p>Ketik <code>/tabel</code> lalu isi dengan <kbd>Tab</kbd> dan <kbd>Enter</kbd>, atau tempel sel langsung dari spreadsheet.</p></div>
+        <div><h3>Gambar</h3><p>Tempel screenshot atau jatuhkan foto ke halaman, lalu tarik tepinya untuk mengubah ukuran. File-nya ada di sebelah halamanmu.</p></div>
+        <div><h3>Update sekali klik</h3><p>Aplikasi menampilkan perubahan di versi baru, memasangnya, lalu kembali ke posisi terakhirmu.</p></div>
     </div>
   </section>
 
@@ -173,7 +180,7 @@ footer p { font-size: .92rem; max-width: none; }
 
   <section class="wrap questions" style="border-top:0">
     <h2>Perlu diketahui</h2>
-    <details><summary>Apakah ini pengganti Notion?</summary><p>Untuk catatan pribadi, mungkin. SlashPad tidak punya database, tabel, gambar, sinkronisasi, atau fitur berbagi. Yang ditiru adalah gaya ngetiknya, bukan seluruh workspace-nya.</p></details>
+    <details><summary>Apakah ini pengganti Notion?</summary><p>Untuk catatan pribadi, mungkin. SlashPad tidak punya database, sinkronisasi, atau fitur berbagi. Yang ditiru adalah gaya ngetiknya, bukan seluruh workspace-nya.</p></details>
     <details><summary>Bisa pakai catatan yang sudah ada?</summary><p>Bisa. Tutup SlashPad, salin file <code>.md</code> kamu ke <code>Documents\SlashPad</code>, lalu buka lagi. Baris pertama file, kalau diawali <code>#</code>, menjadi judul.</p></details>
     <details><summary>Apakah catatan saya dienkripsi?</summary><p>Tidak, semuanya file teks biasa. Simpan kata sandi dan token di password manager.</p></details>
     <details><summary>Bagaimana cara menghapusnya?</summary><p>Hapus <code>slash-pad.exe</code>. Halamanmu tetap ada di <code>Documents\SlashPad</code> sampai kamu menghapus folder itu sendiri.</p></details>

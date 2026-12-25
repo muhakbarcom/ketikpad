@@ -9,6 +9,7 @@ use windows::{
             DirectWrite::*,
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
             Gdi::*,
+            Imaging::IWICBitmapSource,
         },
     },
 };
@@ -255,6 +256,14 @@ impl Canvas {
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             )
         }
+    }
+
+    pub fn bitmap(&self, source: &IWICBitmapSource) -> Result<ID2D1Bitmap> {
+        unsafe { self.target.CreateBitmapFromWicBitmap(source, None) }
+    }
+
+    pub fn draw_bitmap(&self, bitmap: &ID2D1Bitmap, r: Rect) {
+        unsafe { self.target.DrawBitmap(bitmap, Some(&r.d2d()), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
     pub fn clip(&self, r: Rect) {

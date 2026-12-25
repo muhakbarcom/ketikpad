@@ -2,7 +2,7 @@
 
 **English** · [Bahasa Indonesia](README.id.md)
 
-A free, open-source notepad for Windows that types like Notion: slash commands, Markdown shortcuts, and blocks you can drag. One portable `.exe` of about **600 KB**, no installer, no account, no Electron. Built natively with Rust and Direct2D.
+A free, open-source notepad for Windows that types like Notion: slash commands, Markdown shortcuts, and blocks you can drag. One portable `.exe` of about **700 KB**, no installer, no account, no Electron. Built natively with Rust and Direct2D.
 
 **[Download for Windows](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe)** · [Website](https://muhakbarcom.github.io/slash-pad/)
 
@@ -13,6 +13,8 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 - **Slash menu**: type `/` and pick a block, or keep typing to filter (`/todo`, `/h2`, `/code`).
 - **Markdown as you type**: `#`, `-`, `1.`, `[]`, `>` and friends turn into blocks; `**bold**`, `*italic*`, `~~strike~~` and `` `code` `` are styled as you close them.
 - **Blocks**: text, three headings, bulleted, numbered and to-do lists, toggles, quotes, callouts, code and dividers, all of which can be nested.
+- **Tables**: type `/table` and move through the cells with `Tab` and `Enter`. Add rows and columns along the edges, align them from the menu, or paste cells straight from a spreadsheet.
+- **Pictures**: type `/image`, paste a screenshot or drop files on the page, then drag the edge to resize. They are copied to an `images` folder next to your pages.
 - **Drag to rearrange**: hover a line and drag its dots, or click them to duplicate, delete or turn it into something else.
 - **Tabs**: keep several pages open and drag them into order; each remembers its place and undo history, also when you switch back and forth.
 - **Pages inside pages**: nest them as deep as you like; the breadcrumb shows where you are and leads back up. Type `/page` to add a subpage with a link to it, or drag pages in the side bar to nest and reorder them.
@@ -27,6 +29,8 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 | The slash menu | Blocks in the dark theme |
 | --- | --- |
 | ![The slash menu](docs/slash.png) | ![Blocks in the dark theme](docs/blocks-dark.png) |
+
+![A page with a picture and a table](docs/table-light.png)
 
 ## Install
 
@@ -63,12 +67,13 @@ A free, open-source notepad for Windows that types like Notion: slash commands, 
 | `Ctrl + B` / `I` / `U` / `E` | Bold / italic / underline / code |
 | `Ctrl + Shift + S` | Strikethrough |
 | `Ctrl + Shift + 0` … `8` | Turn into text, heading 1–3, to-do, bullet, number, toggle, code |
-| `Tab` / `Shift + Tab` | Nest / un-nest |
-| `Shift + Enter` | Line break inside a block |
-| `Ctrl + Enter` | Check a to-do, open a toggle, or leave a code block |
+| `Tab` / `Shift + Tab` | Nest / un-nest, or the next / previous cell of a table |
+| `Shift + Enter` | Line break inside a block or cell |
+| `Ctrl + Enter` | Check a to-do, open a toggle, or leave a code block or table |
 | `Ctrl + Shift + ↑` / `↓` | Move the block |
 | `Ctrl + D` | Duplicate the block |
 | `Ctrl + Shift + V` | Paste as plain text |
+| Double-click a picture | Open it in your picture viewer |
 | `Ctrl + click` | Open a link |
 | `Ctrl + Shift + L` | Light / dark |
 | `Ctrl + \` | Show / hide the side bar |

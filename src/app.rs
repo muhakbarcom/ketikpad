@@ -1,14 +1,16 @@
 //! Application state and input handling, independent of the window itself.
 
-use crate::clipboard;
+use crate::clipboard::{self, Pictures};
 use crate::editor::{pos, Editor, Pos};
 use crate::markdown;
 use crate::menu::{self, item, Action, Item};
 use crate::model::*;
+use crate::picture;
 use crate::store::{Store, Trashed};
+use crate::table::{self, TableOp};
 use crate::update::{self, State, Updater};
-use crate::view::{page_name, Find, Hit, Panel, Part, Popup, Scene, SideDrop, View, POPUP_ROWS, SIDEBAR_W, TABS_H};
-use std::{rc::Rc, time::SystemTime};
+use crate::view::{page_name, Find, Hit, Panel, Part, Popup, Scene, SideDrop, View, PICTURE_MIN, POPUP_ROWS, SIDEBAR_W, TABS_H};
+use std::{fs, path::PathBuf, rc::Rc, time::SystemTime};
 use windows::{
     core::{w, Result, PCWSTR},
     Win32::{
@@ -39,6 +41,8 @@ enum Menu {
     Link,
     /// Type an address for the selected text to link to.
     Url,
+    /// Type what is written below this picture.
+    About(usize),
     /// Look through deleted pages.
     Trash,
 }
@@ -69,6 +73,8 @@ enum Drag {
     Tab { from: f32, grab: f32, x: Option<f32> },
     /// Pressed on a page in the side bar; it opens on release unless it has really `moved`.
     Page { i: usize, from: (f32, f32), moved: bool, drop: Option<SideDrop> },
+    /// Pressed on the right edge of a picture that was this wide; `w` is set once it has really changed.
+    Resize { i: usize, from: f32, was: f32, w: Option<f32> },
     /// Pressed on a block's handle; `gap` is set once it has really moved.
     Block { i: usize, from: (f32, f32), gap: Option<usize> },
 }
@@ -79,6 +85,8 @@ pub enum Request {
     Minimize,
     Maximize,
     Close,
+    /// Ask for picture files and hand them to `add_files`.
+    PickPictures,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -86,6 +94,8 @@ pub enum Cursor {
     Arrow,
     Hand,
     Text,
+    /// Something that can be made wider.
+    Wide,
 }
 
 pub struct App {
@@ -108,6 +118,11 @@ pub struct App {
     trashed: Vec<Trashed>,
     drag: Drag,
     mouse: Option<(f32, f32)>,
+    /// What the mouse is on, and whether it has been there long enough to be told what it is.
+    resting: Option<Hit>,
+    tip: bool,
+    /// The window should call `show_tip` after a moment.
+    pub tip_wait: bool,
     clicks: (u32, f32, f32, u32),
     /// Horizontal target while moving up and down through lines of different length.
     goal_x: Option<f32>,
@@ -153,6 +168,9 @@ impl App {
             trashed: Vec::new(),
             drag: Drag::None,
             mouse: None,
+            resting: None,
+            tip: false,
+            tip_wait: false,
             clicks: (0, 0.0, 0.0, 0),
             goal_x: None,
             caret_on: true,
@@ -166,6 +184,7 @@ impl App {
             copied: None,
             system_dark,
         };
+        app.view.folder = app.store.dir.clone();
         // Fall back to any other readable page, so one damaged file cannot lock the app.
         if !app.load(page) && !(0..app.store.pages.len()).any(|i| app.load(i)) {
             app.new_page(None, false);
@@ -309,6 +328,7 @@ impl App {
     /// Ends the drag in progress and returns what it was.
     fn end_drag(&mut self) -> Drag {
         let drag = std::mem::replace(&mut self.drag, Drag::None);
+        self.view.resizing = None;
         if matches!(drag, Drag::Tab { x: Some(_), .. }) {
             self.remember_tabs();
         }
@@ -410,6 +430,7 @@ impl App {
 
     /// Picks up changes made by other programs while we were in the background.
     pub fn refresh_from_disk(&mut self) {
+        self.view.forget_missing();
         if self.dirty() {
             return;
         }
@@ -523,6 +544,10 @@ impl App {
     }
 
     fn purge(&mut self, n: Option<usize>) {
+        // What is on screen may show a picture that is otherwise only on a page about to go.
+        if !self.save() {
+            return;
+        }
         let done = self.store.purge(&self.trashed, n);
         self.open_search(Menu::Trash);
         if let Err(e) = done {
@@ -642,7 +667,7 @@ impl App {
         let picked = self.ed.selection().filter(|(a, z)| a.b == z.b && !self.finding());
         let picked = picked.map(|(a, z)| self.ed.block(a.b).text[a.c..z.c].iter().map(|c| c.c).collect::<String>());
         let f = self.find.get_or_insert_default();
-        if let Some(text) = picked.filter(|t| !t.contains('\n')) {
+        if let Some(text) = picked.filter(|t| !t.contains(['\n', '\t', table::BREAK])) {
             f.query = text;
         }
         f.more |= more;
@@ -894,6 +919,7 @@ impl App {
             Menu::Move(_) => "Move to…",
             Menu::Link => "Link to page…",
             Menu::Url => "Paste or type a web address…",
+            Menu::About(_) => "Describe this picture…",
             Menu::Trash => "Search deleted pages…",
             _ => "",
         };
@@ -926,8 +952,13 @@ impl App {
         let (menu, query) = (*menu, p.search.clone().unwrap_or_default());
         let query = query.trim();
         let mut items = Vec::new();
-        if matches!(menu, Menu::Url | Menu::Trash) {
-            let items = if menu == Menu::Url { self.link_items(query) } else { self.trash_items(query) };
+        if matches!(menu, Menu::Url | Menu::Trash | Menu::About(_)) {
+            let items = match menu {
+                Menu::Url => self.link_items(query),
+                Menu::About(_) if query.is_empty() => vec![item("\u{E711}", "No description", "", Action::SetAbout)],
+                Menu::About(_) => vec![item("\u{E73E}", "Show below the picture", "", Action::SetAbout)],
+                _ => self.trash_items(query),
+            };
             if let Some((_, p)) = &mut self.popup {
                 (p.items, p.sel, p.scroll) = (items, 0, 0);
             }
@@ -984,7 +1015,7 @@ impl App {
             if !named {
                 // Tell pages apart by their text when the name does not help.
                 let blocks = self.store.read_trashed(&t.file).map(|s| markdown::from_page(&s)).unwrap_or_default();
-                let mut lines = blocks.iter().skip(1).map(|b| b.plain().replace('\n', " ")).filter(|l| !l.trim().is_empty());
+                let mut lines = blocks.iter().skip(1).map(|b| b.plain().replace(['\n', '\t', table::BREAK], " ")).filter(|l| !l.trim().is_empty());
                 match lines.find(|l| l.to_lowercase().contains(&q)) {
                     Some(line) => hint = line,
                     None if q.is_empty() => {}
@@ -1004,7 +1035,33 @@ impl App {
             item("\u{E74D}", "Delete", "", Action::DeleteBlock),
             item("\u{E8C8}", "Duplicate", "Ctrl+D", Action::Duplicate),
         ];
-        if !self.ed.block(i).kind.is_solid() {
+        if let Some((file, width, _)) = self.ed.block(i).image() {
+            items.push(item("\u{E70F}", "Edit description…", "", Action::AskAbout));
+            if picture::size(&self.store.dir.join(file)).is_some() {
+                items.push(item("\u{E8A7}", "Open picture", "Double-click", Action::OpenPicture));
+            }
+            if width > 0 {
+                items.push(item("\u{E740}", "Original size", "", Action::OwnSize));
+            }
+        }
+        if self.ed.block(i).kind == Kind::Table {
+            // These are about the cell with the caret, so without one only growing makes sense.
+            if let Some(cell) = self.ed.cell(self.ed.caret).filter(|_| self.ed.caret.b == i) {
+                items.extend([
+                    item("\u{E74A}", "Insert row above", "", Action::Table(TableOp::RowAbove)),
+                    item("\u{E74B}", "Insert row below", "", Action::Table(TableOp::RowBelow)),
+                    item("\u{E72B}", "Insert column left", "", Action::Table(TableOp::ColumnLeft)),
+                    item("\u{E72A}", "Insert column right", "", Action::Table(TableOp::ColumnRight)),
+                    item("\u{E738}", "Delete row", "", Action::Table(TableOp::DeleteRow)),
+                    item("\u{E738}", "Delete column", "", Action::Table(TableOp::DeleteColumn)),
+                ]);
+                let now = self.ed.block(i).lang.chars().nth(cell.col);
+                for (icon, title, to) in [("\u{E8E4}", "Align left", 'l'), ("\u{E8E3}", "Align center", 'c'), ("\u{E8E2}", "Align right", 'r')] {
+                    items.push(item(icon, title, if now == Some(to) { "✓" } else { "" }, Action::Table(TableOp::Align(to))));
+                }
+            }
+            items.push(item("Aa", "Text", "Turn into", Action::Turn(Kind::Text)));
+        } else if !self.ed.block(i).kind.is_solid() {
             let kinds = menu::blocks("").into_iter();
             let kinds = kinds.filter(|m| matches!(m.action, Action::Turn(k) if k != Kind::Divider));
             items.extend(kinds.map(|m| Item { hint: "Turn into".into(), ..m }));
@@ -1061,6 +1118,26 @@ impl App {
                     self.new_linked_page();
                 }
             }
+            (Menu::Slash(at), Action::PickPicture) => {
+                self.ed.select(at, self.ed.caret);
+                self.ed.delete_selection();
+                self.request = Some(Request::PickPictures);
+            }
+            (Menu::Block(i), Action::AskAbout) => {
+                let about = self.ed.block(i).image().map_or(String::new(), |p| p.2.to_string());
+                self.open_search(Menu::About(i));
+                if let Some((_, p)) = &mut self.popup {
+                    p.search = Some(about);
+                }
+                self.update_search();
+            }
+            (Menu::About(i), Action::SetAbout) => {
+                let about = p.search.unwrap_or_default().trim().to_string();
+                self.ed.set_about(i, &about);
+            }
+            (Menu::Block(i), Action::OpenPicture) => self.open_picture(i),
+            (Menu::Block(i), Action::OwnSize) => self.ed.set_width(i, 0),
+            (Menu::Block(i), Action::Table(op)) => self.ed.table_op(i, op),
             (Menu::Link, Action::LinkTo(i)) => {
                 let page = &self.store.pages[i];
                 self.ed.insert_link(&page.file, page_name(&page.title));
@@ -1156,8 +1233,10 @@ impl App {
     /// Returns whether the key was used.
     pub fn on_key(&mut self, key: VIRTUAL_KEY, m: Mods) -> bool {
         self.caret_on = true;
-        if key == VK_ESCAPE && matches!(self.drag, Drag::Page { .. } | Drag::Block { .. }) {
+        self.tip = false;
+        if key == VK_ESCAPE && matches!(self.drag, Drag::Page { .. } | Drag::Block { .. } | Drag::Resize { .. }) {
             self.drag = Drag::None;
+            self.view.resizing = None;
             return true;
         }
         if self.panel.is_some() {
@@ -1394,8 +1473,57 @@ impl App {
     }
 
     fn paste(&mut self, plain: bool) {
-        if let Some(text) = clipboard::read(self.hwnd) {
-            self.paste_text(&text, plain);
+        // Spreadsheets offer a picture of the cells as well, so text comes first.
+        if let Some(text) = clipboard::read(self.hwnd).filter(|t| !t.is_empty()) {
+            return self.paste_text(&text, plain);
+        }
+        match clipboard::pictures(self.hwnd) {
+            Some(Pictures::Files(files)) => self.add_files(&files),
+            Some(Pictures::Png(bytes)) => {
+                let added = self.store.add_picture("png", |to| fs::write(to, bytes));
+                self.show_added(added);
+            }
+            None => {}
+        }
+    }
+
+    // ------------------------------------------------------------ pictures
+
+    /// Copies pictures into our own folder and shows them at the caret.
+    pub fn add_files(&mut self, files: &[PathBuf]) {
+        for from in files {
+            let added = picture::ending(from).and_then(|end| self.store.add_picture(&end, |to| fs::copy(from, to).map(drop)));
+            self.show_added(added);
+        }
+    }
+
+    fn show_added(&mut self, added: std::io::Result<String>) {
+        match added {
+            Ok(file) => {
+                self.ed.insert_picture(&file);
+                self.after_edit();
+            }
+            Err(e) => self.error = Some(format!("Could not add the picture: {e}")),
+        }
+    }
+
+    /// Files dropped on the window go where they were let go.
+    pub fn drop_files(&mut self, files: &[PathBuf], x: f32, y: f32) {
+        self.popup = None;
+        self.panel = None;
+        if self.view.hit(x, y) != Some(Hit::Chrome) && !self.view.below_last_row(y) {
+            self.ed.move_to(self.view.text_at(x, y), false);
+        }
+        self.add_files(files);
+    }
+
+    fn open_picture(&mut self, i: usize) {
+        if let Some((file, ..)) = self.ed.block(i).image() {
+            // Only what really is a picture, whatever its name says.
+            let path = self.store.dir.join(file.replace('/', "\\"));
+            if picture::size(&path).is_some() {
+                shell_open(&path.to_string_lossy());
+            }
         }
     }
 
@@ -1408,6 +1536,8 @@ impl App {
             self.ed.set_link(Some(url));
         } else if let Some((_, blocks)) = ours {
             self.ed.paste(blocks.clone());
+        } else if let Some(table) = table::from_tabs(text).filter(|t| !raw && !plain && t.text.len() < 200_000) {
+            self.ed.paste(vec![table]);
         } else if raw || !text.trim_end().contains('\n') {
             let line = text.trim_end_matches('\n');
             if !raw && !plain && line.contains("](http") {
@@ -1424,7 +1554,25 @@ impl App {
 
     // ------------------------------------------------------------ mouse
 
+    /// The mouse has not moved to anything else for a moment.
+    pub fn show_tip(&mut self) {
+        let now = self.mouse.and_then(|(x, y)| self.view.hit(x, y));
+        self.tip = now.is_some() && now == self.resting;
+        // Some buttons only appear once the mouse is near them.
+        self.tip_wait = !self.tip && now.is_some();
+        self.resting = now;
+    }
+
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if self.mouse != Some((x, y)) {
+            let hit = self.view.hit(x, y);
+            if hit != self.resting {
+                // Going from one button to the next, there is no need to wait again.
+                self.tip &= hit.is_some();
+                self.tip_wait = hit.is_some() && !self.tip;
+                self.resting = hit;
+            }
+        }
         self.mouse = Some((x, y));
         if let Drag::Page { i, from, moved, .. } = self.drag {
             if moved || (x - from.0).abs() + (y - from.1).abs() > 5.0 {
@@ -1459,17 +1607,27 @@ impl App {
                     self.tab = to;
                 }
             }
+            Drag::Resize { i, from, was, w } => {
+                if w.is_some() || (x - *from).abs() > 3.0 {
+                    let to = (*was + x - *from).clamp(PICTURE_MIN, self.view.picture_room(*i)).round();
+                    *w = Some(to);
+                    self.view.resizing = Some((*i, to));
+                }
+            }
             Drag::Page { .. } | Drag::Button(_) | Drag::None => {}
         }
     }
 
     pub fn on_mouse_leave(&mut self) {
         self.mouse = None;
+        self.resting = None;
+        self.tip = false;
     }
 
     /// `time` is in milliseconds and only used to recognise double clicks.
     pub fn on_mouse_down(&mut self, x: f32, y: f32, m: Mods, time: u32) {
         self.mouse = Some((x, y));
+        self.tip = false;
         self.caret_on = true;
         self.goal_x = None;
         let (last, lx, ly, n) = self.clicks;
@@ -1572,6 +1730,18 @@ impl App {
             Some(Hit::Flip(i)) => {
                 self.ed.flip(i);
             }
+            Some(Hit::Picture(i) | Hit::Resize(i)) if n == 2 => self.open_picture(i),
+            Some(Hit::Picture(i)) => self.ed.move_to(pos(i, 0), m.shift),
+            Some(Hit::Resize(i)) => {
+                self.ed.move_to(pos(i, 0), false);
+                let was = self.view.picture_area(i).map_or(0.0, |r| r.w);
+                self.drag = Drag::Resize { i, from: x, was, w: None };
+            }
+            Some(Hit::AddRow(i)) => {
+                self.ed.grow_table(i, false);
+                self.after_edit();
+            }
+            Some(Hit::AddColumn(i)) => self.ed.grow_table(i, true),
             Some(Hit::Handle(i)) => self.drag = Drag::Block { i, from: (x, y), gap: None },
             Some(Hit::Plus(i)) => {
                 if self.ed.block(i).kind == Kind::Text && self.ed.block(i).text.is_empty() {
@@ -1650,6 +1820,12 @@ impl App {
                     _ => Request::Close,
                 });
             }
+            Drag::Resize { i, w: Some(w), .. } => {
+                let file = self.ed.block(i).image().map_or(String::new(), |p| p.0.to_string());
+                // Back at its own size, it needs no width of its own.
+                let own = (w - self.view.picture_own(&file)).abs() < 3.0;
+                self.ed.set_width(i, if own { 0 } else { w as u32 });
+            }
             Drag::Block { i, from, gap: None } => self.open_block_menu(i, from),
             Drag::Page { i, moved: false, .. } => self.open_page(i),
             Drag::Page { i, drop: Some(to), .. } => self.drop_page(i, to),
@@ -1662,6 +1838,7 @@ impl App {
     }
 
     pub fn on_wheel(&mut self, x: f32, notches: f32) {
+        self.tip = false;
         if self.panel.is_some() {
             self.scroll_panel(-notches * 60.0);
         } else if let Some((_, p)) = &mut self.popup {
@@ -1685,6 +1862,7 @@ impl App {
         match (self.drag, self.view.hit(x, y)) {
             (Drag::Text, _) => Cursor::Text,
             (Drag::Block { .. }, _) => Cursor::Hand,
+            (Drag::Resize { .. }, _) | (_, Some(Hit::Resize(_))) => Cursor::Wide,
             (Drag::Tab { .. } | Drag::Page { moved: true, .. }, _) => Cursor::Arrow,
             (_, Some(Hit::Chrome | Hit::Minimize | Hit::Maximize | Hit::Close)) => Cursor::Arrow,
             (_, Some(Hit::FindField(_))) => Cursor::Text,
@@ -1755,6 +1933,7 @@ impl App {
             blink: self.caret_on && self.focused,
             idle: self.drag == Drag::None,
             mouse: self.mouse,
+            tip: self.tip,
             drop,
             page_drag: match self.drag {
                 Drag::Page { i, moved: true, drop, .. } => Some((i, drop)),

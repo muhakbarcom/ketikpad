@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Tables**: type `/table`, then `Tab` and `Enter` to move between cells. Add rows and columns with the strips along the edges, or click the dots for more. Cells copied from a spreadsheet become a table.
+- **Pictures**: type `/image`, paste a screenshot, or drop files on the page. Drag the right edge to resize, and click the dots to write a description.
+- **Tooltips**: rest the mouse on any icon to see what it does and which keys do the same.
+- Tables and pictures are ordinary Markdown in your files; pictures are kept in the `images` folder next to your pages.
+
 ## 0.2.0
 
 - **Updates inside the app**: the button at the bottom of the side bar looks for a new version, shows what changed and installs it with one click.

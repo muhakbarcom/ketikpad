@@ -978,3 +978,270 @@ fn updating_saves_swaps_the_exe_and_greets_afterwards() {
     r.shot("update-small");
     assert!(start(&r).panel.is_none());
 }
+
+/// Writes a small landscape as a bitmap file.
+fn landscape(path: &std::path::Path, w: i32, h: i32) {
+    let mut out = b"BM".to_vec();
+    out.extend((54 + w as u32 * h as u32 * 4).to_le_bytes());
+    out.extend([0; 4]);
+    for n in [54, 40, w as u32, (-h) as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+        out.extend(n.to_le_bytes());
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+            let hill = |at: f32, tall: f32, f: f32| v > at - tall * (u * f + at * 9.0).sin();
+            let sun = (u - 0.74).hypot((v - 0.32) * h as f32 / w as f32) < 0.06;
+            let [r, g, b] = if hill(0.86, 0.05, 5.0) {
+                [46, 74, 82]
+            } else if hill(0.7, 0.09, 7.0) {
+                [84, 120, 122]
+            } else if hill(0.56, 0.1, 4.0) {
+                [146, 172, 160]
+            } else if sun {
+                [255, 246, 214]
+            } else {
+                [(250.0 - 20.0 * v) as u8, (200.0 + 30.0 * v) as u8, (160.0 + 50.0 * v) as u8]
+            };
+            out.extend([b, g, r, 255]);
+        }
+    }
+    fs::write(path, out).unwrap();
+}
+
+#[test]
+fn tables_are_made_filled_and_reshaped() {
+    let mut r = Rig::new("table");
+    r.typing("/table\nName\tRole\tCity\tAyu\tDesign\tBandung\tBudi\t");
+    assert_eq!(r.rows()[0], (Kind::Table, 0, "Name\tRole\tCity\nAyu\tDesign\tBandung\nBudi\t\t".into()));
+    // Up and down stay in the column, and leave the table at its ends.
+    r.typing("Rust");
+    r.key(VK_UP, NONE);
+    r.typing("!");
+    assert!(r.rows()[0].2.contains("Desi!gn\t"), "{:?}", r.rows()[0]);
+    for _ in 0..2 {
+        r.key(VK_DOWN, NONE);
+    }
+    assert_eq!(r.app.ed.caret, pos(2, 0));
+    r.key(VK_UP, NONE);
+    assert_eq!(r.app.ed.cell(r.app.ed.caret).unwrap().row, 2);
+    r.key(VK_END, NONE);
+    r.hover(1);
+    r.shot("table");
+    r.click(r.at(Hit::AddColumn(1)));
+    r.typing("Since");
+    r.hover(1);
+    r.click(r.at(Hit::AddRow(1)));
+    r.typing("Citra");
+    assert_eq!(r.rows()[0].2, "Name\tRole\tCity\tSince\nAyu\tDesi!gn\tBandung\t\nBudi\tRust\t\t\nCitra\t\t\t");
+    r.hover(1);
+    r.click(r.at(Hit::Handle(1)));
+    r.shot("table-menu");
+    let items = &r.app.popup.as_ref().unwrap().1.items;
+    let row = items.iter().position(|i| i.title == "Delete row").unwrap();
+    r.app.popup_run(row);
+    assert!(!on_disk(&mut r).contains("Citra"));
+    r.typing("\n");
+    assert_eq!(r.app.ed.caret, pos(2, 0));
+    r.key(VK_Z, CTRL);
+    assert!(on_disk(&mut r).contains("| Citra |  |  |  |\n"));
+    // Clicking lands in the cell under the mouse, and a double click stays inside it.
+    let (area, scroll) = (r.app.view.caret_rect(pos(1, 1)), r.app.view.scroll);
+    let at = (area.x, area.y - scroll + 5.0);
+    r.click(at);
+    r.app.on_mouse_down(at.0, at.1, NONE, r.time + 100);
+    r.app.on_mouse_up();
+    assert_eq!(r.app.ed.selection(), Some((pos(1, 0), pos(1, 4))));
+}
+
+#[test]
+fn spreadsheet_cells_become_a_table() {
+    let mut r = Rig::new("sheet");
+    r.app.paste_text("Item\tPrice\nTea\t3\n", false);
+    assert_eq!((r.rows()[0].0, r.rows()[0].2.as_str()), (Kind::Table, "Item\tPrice\nTea\t3"));
+    r.app.ed.move_to(pos(1, 15), false);
+    r.app.paste_text("12\t13\n14\t15\n", false);
+    assert_eq!(r.rows()[0].2, "Item\tPrice\t\nTea\t12\t13\n\t14\t15");
+    r.key(VK_A, CTRL);
+    r.app.paste_text("one\ntwo", true);
+    r.paint();
+}
+
+#[test]
+fn wide_tables_and_long_words_stay_on_the_page() {
+    let mut r = Rig::new("wide-table");
+    let long = "A sentence that is long enough to need more than one line in its cell";
+    r.app.paste_text(&format!("# x\n\n| One | {long} | Three | {long} |\n| - | :-: | --: | - |\n| {} | b | 12.50 | **d** `e` |\n\nend", "w".repeat(80)), false);
+    r.shot("wide-table");
+    let i = r.app.ed.blocks.iter().position(|b| b.kind == Kind::Table).unwrap();
+    // Every line of every cell can be walked through, down and up again.
+    r.app.ed.move_to(pos(i, 0), false);
+    let mut steps = 0;
+    while r.app.ed.caret.b == i {
+        r.key(VK_DOWN, NONE);
+        steps += 1;
+        assert!(steps < 50);
+    }
+    assert!(steps > 4, "{steps}");
+    r.app.view.resize(900, 700, 1.5);
+    r.shot("narrow-table");
+}
+
+#[test]
+fn pictures_are_kept_shown_resized_and_described() {
+    let mut r = Rig::new("picture");
+    let from = r.dir.join("from.bmp");
+    landscape(&from, 1200, 675);
+    r.typing("before");
+    r.app.add_files(&[from.clone(), r.dir.join("settings.txt")]);
+    assert!(r.app.error.as_ref().unwrap().contains("settings.txt"), "{:?}", r.app.error);
+    r.app.error = None;
+    let file = r.app.ed.block(2).image().unwrap().0.to_string();
+    assert!(r.dir.join(&file).exists());
+    r.paint();
+    r.typing("after");
+    let area = r.app.view.picture_area(2).unwrap();
+    assert!((area.h - area.w * 675.0 / 1200.0).abs() < 0.1);
+    // Drag the right edge inwards.
+    let (x, y) = r.at(Hit::Resize(2));
+    r.app.on_mouse_move(x, y);
+    r.app.on_mouse_down(x, y, NONE, 90_000);
+    for step in 1..=20 {
+        r.app.on_mouse_move(x - step as f32 * 10.0, y);
+        r.paint();
+    }
+    r.app.on_mouse_up();
+    assert_eq!(r.app.ed.block(2).image().unwrap().1, (area.w - 200.0).round() as u32);
+    r.hover(2);
+    r.click(r.at(Hit::Handle(2)));
+    let ask = r.app.popup.as_ref().unwrap().1.items.iter().position(|i| i.action == Action::AskAbout).unwrap();
+    r.app.popup_run(ask);
+    r.typing("Hills | at dusk\n");
+    r.shot("picture");
+    let text = on_disk(&mut r);
+    assert!(text.contains(&format!("\n![Hills | at dusk|{}]({file})\n", (area.w - 200.0).round())), "{text}");
+    // Selected and deleted like a line, and back again.
+    r.click(r.at(Hit::Picture(2)));
+    r.key(VK_DELETE, NONE);
+    assert_eq!(r.rows().len(), 3);
+    assert!(r.app.ed.blocks.iter().all(|b| b.kind != Kind::Image));
+    r.key(VK_Z, CTRL);
+    assert_eq!(r.app.ed.block(2).kind, Kind::Image);
+    fs::remove_file(r.dir.join(&file)).unwrap();
+    r.app.view.folder = r.dir.join("elsewhere");
+    r.app.ed.set_about(2, "");
+    r.app.view.set_dark(true);
+    r.app.refresh_from_disk();
+    r.shot("picture-dark");
+}
+
+#[test]
+fn pictures_go_when_no_page_shows_them() {
+    let mut r = Rig::new("picture-purge");
+    let from = r.dir.join("from.bmp");
+    landscape(&from, 40, 30);
+    r.app.add_files(&[from.clone(), from]);
+    let files: Vec<String> = r.app.ed.blocks.iter().filter_map(|b| b.image()).map(|i| i.0.to_string()).collect();
+    assert_eq!(files.len(), 2);
+    assert!(r.app.save());
+    // Another page shows the second one too.
+    r.key(VK_N, CTRL);
+    r.key(VK_DOWN, NONE);
+    r.app.ed.insert_picture(&files[1]);
+    assert!(r.app.save());
+    r.app.trash_page(1);
+    r.app.open_search(Menu::Trash);
+    assert!(r.dir.join(&files[0]).exists());
+    r.app.purge(None);
+    assert_eq!((r.dir.join(&files[0]).exists(), r.dir.join(&files[1]).exists()), (false, true));
+}
+
+/// Rests the mouse somewhere and returns what the tooltip says.
+fn tip_at(r: &mut Rig, (x, y): (f32, f32)) -> Option<&'static str> {
+    r.app.on_mouse_leave();
+    r.app.on_mouse_move(x, y);
+    r.paint();
+    for _ in 0..3 {
+        if std::mem::take(&mut r.app.tip_wait) {
+            r.app.show_tip();
+        }
+        r.paint();
+    }
+    r.app.view.said
+}
+
+#[test]
+fn every_icon_says_what_it_does() {
+    let mut r = Rig::new("tips");
+    r.typing("some words");
+    let (x, y) = r.at(Hit::Trash);
+    r.app.on_mouse_move(x, y);
+    r.paint();
+    assert_eq!(r.app.view.said, None, "not before the mouse has rested");
+    let all = [
+        (Hit::Trash, "Trash"),
+        (Hit::Folder, "Open the folder with your pages"),
+        (Hit::Theme, "Dark mode"),
+        (Hit::Updates, "Check for updates"),
+        (Hit::Sidebar, "Hide side bar"),
+        (Hit::NewTab, "New tab"),
+        (Hit::Minimize, "Minimize"),
+        (Hit::Close, "Close"),
+    ];
+    for (hit, text) in all {
+        let at = r.at(hit);
+        assert_eq!(tip_at(&mut r, at), Some(text), "{hit:?}");
+    }
+    r.shot("tip-close");
+    let at = r.at(Hit::Folder);
+    tip_at(&mut r, at);
+    r.shot("tip-folder");
+    r.key(VK_SHIFT, NONE);
+    assert_eq!(r.app.view.said, None, "a key puts it away");
+    r.hover(1);
+    for hit in [Hit::Plus(1), Hit::Handle(1)] {
+        let at = r.at(hit);
+        assert!(tip_at(&mut r, at).is_some(), "{hit:?}");
+    }
+    let i = r.app.page;
+    let row = r.at(Hit::Page(i));
+    tip_at(&mut r, row);
+    for hit in [Hit::Subpage(i), Hit::PageMenu(i)] {
+        let at = r.at(hit);
+        assert!(tip_at(&mut r, at).is_some(), "{hit:?}");
+        r.app.on_mouse_move(row.0, row.1);
+        r.paint();
+    }
+    r.key(VK_A, CTRL);
+    for hit in [Hit::Style(BOLD), Hit::Style(ITALIC), Hit::Style(UNDERLINE), Hit::Style(STRIKE), Hit::Style(CODE), Hit::MakeLink] {
+        let at = r.at(hit);
+        assert!(tip_at(&mut r, at).is_some(), "{hit:?}");
+    }
+    r.shot("tip-toolbar");
+    r.key(VK_F, CTRL);
+    for hit in [Hit::FindStep(true), Hit::FindStep(false), Hit::FindMore, Hit::FindClose] {
+        let at = r.at(hit);
+        assert!(tip_at(&mut r, at).is_some(), "{hit:?}");
+    }
+}
+
+#[test]
+fn gallery_of_tables_and_pictures() {
+    let mut r = Rig::welcome("gallery-table");
+    r.key(VK_N, CTRL);
+    r.typing("Weekend trip");
+    r.key(VK_DOWN, NONE);
+    let from = r.dir.join("from.bmp");
+    landscape(&from, 1500, 560);
+    r.app.add_files(&[from]);
+    r.typing("Three days in the hills, by train.");
+    r.app.ed.set_about(1, "The view from the hut");
+    let table = "\n\n| Day | Plan | Cost |\n| --- | --- | ---: |\n| Friday | Train at **17:40**, dinner near the station | 45 |\n| Saturday | Hike to the lake, [map](https://example.com/map) | 20 |\n| Sunday | Market, then home | 35 |\n";
+    let blocks = markdown::from_page(&format!("# x{table}")).into_iter().skip(1).map(|b| (*b).clone()).collect();
+    r.typing("\n");
+    r.app.ed.paste(blocks);
+    r.app.on_mouse_leave();
+    r.shot("table-light");
+    r.key(VK_L, CTRL_SHIFT);
+    r.shot("table-dark");
+}

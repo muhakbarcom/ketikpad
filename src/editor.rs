@@ -2,6 +2,7 @@
 
 use crate::markdown;
 use crate::model::*;
+use crate::table::{self, Cell, TableOp, BREAK};
 use std::{ops::RangeInclusive, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,6 +104,13 @@ impl Editor {
             self.blocks.push(Rc::new(Block::new(Kind::Text, 0, "")));
         }
         for i in 1..self.blocks.len() {
+            if self.blocks[i].kind == Kind::Table {
+                let mut fixed = (*self.blocks[i]).clone();
+                table::repair(&mut fixed);
+                if fixed != *self.blocks[i] {
+                    self.blocks[i] = Rc::new(fixed);
+                }
+            }
             let max = if i == 1 { 0 } else { (self.blocks[i - 1].indent + 1).min(MAX_INDENT) };
             if self.blocks[i].indent > max {
                 self.edit(i).indent = max;
@@ -283,7 +291,8 @@ impl Editor {
         if !kind.is_styled() {
             return;
         }
-        let before: String = self.block(at.b).text[..at.c].iter().map(|c| c.c).collect();
+        let from = self.cell(at).map_or(0, |c| c.start);
+        let before: String = self.block(at.b).text[from..at.c].iter().map(|c| c.c).collect();
 
         let shortcut = match before.as_str() {
             "# " => Some(Kind::H1),
@@ -302,7 +311,7 @@ impl Editor {
             }
             _ => None,
         };
-        if let Some(to) = shortcut.filter(|&k| k != kind && (kind == Kind::Text || k.is_list())) {
+        if let Some(to) = shortcut.filter(|&k| k != kind && kind != Kind::Table && (kind == Kind::Text || k.is_list())) {
             self.checkpoint();
             self.edit(at.b).text.drain(..at.c);
             self.caret.c = 0;
@@ -339,9 +348,10 @@ impl Editor {
         if end < n + 1 || !(end..at.c).all(is_mark) || is_mark(end - 1) || t[end - 1].c.is_whitespace() {
             return false;
         }
-        let Some(open) = (0..end - n).rev().find(|&i| (i..i + n).all(is_mark)) else { return false };
-        let boundary = open == 0 || !(is_mark(open - 1) || t[open - 1].c.is_alphanumeric());
-        if !boundary || t[open + n].c.is_whitespace() || style == CODE && t[open..end].iter().any(|c| c.c == '\n') {
+        let from = self.cell(at).map_or(0, |c| c.start);
+        let Some(open) = (from..end.saturating_sub(n)).rev().find(|&i| (i..i + n).all(is_mark)) else { return false };
+        let boundary = open == from || !(is_mark(open - 1) || t[open - 1].c.is_alphanumeric());
+        if !boundary || t[open + n].c.is_whitespace() || style == CODE && t[open..end].iter().any(|c| matches!(c.c, '\n' | BREAK)) {
             return false;
         }
         self.checkpoint();
@@ -349,7 +359,7 @@ impl Editor {
         text.drain(end..at.c);
         text.drain(open..open + n);
         text[open..end - n].iter_mut().for_each(|c| c.s |= style);
-        let base = open.checked_sub(1).map_or(0, |i| text[i].s);
+        let base = if open > from { text[open - 1].s } else { 0 };
         self.done(pos(at.b, end - n));
         self.pending = Some(base & !style);
         true
@@ -362,8 +372,9 @@ impl Editor {
         if t[at.c - 1].s & CODE != 0 {
             return false;
         }
-        let Some(mid) = (1..at.c).rev().find(|&i| t[i - 1].c == ']' && t[i].c == '(') else { return false };
-        let Some(open) = t[..mid - 1].iter().rposition(|c| c.c == '[') else { return false };
+        let from = self.cell(at).map_or(0, |c| c.start);
+        let Some(mid) = (from + 1..at.c).rev().find(|&i| t[i - 1].c == ']' && t[i].c == '(') else { return false };
+        let Some(open) = t[..mid - 1].iter().rposition(|c| c.c == '[').filter(|&i| i >= from) else { return false };
         let url: String = t[mid + 1..at.c - 1].iter().map(|c| c.c).collect();
         if open + 1 == mid - 1 || !is_url(&url) {
             return false;
@@ -426,6 +437,15 @@ impl Editor {
     }
 
     pub fn enter(&mut self) {
+        if let Some(cell) = self.cell(self.caret) {
+            // Down one row, and out of the table after the last one.
+            let below = table::cells(&self.block(self.caret.b).text);
+            let below = below.into_iter().find(|c| (c.row, c.col) == (cell.row + 1, cell.col));
+            return match below {
+                Some(c) => self.move_to(pos(self.caret.b, c.end), false),
+                None => self.leave_table(),
+            };
+        }
         self.checkpoint();
         self.remove_selection();
         let at = self.caret;
@@ -485,6 +505,16 @@ impl Editor {
         self.done(self.caret);
     }
 
+    /// Goes on writing below the table, in the empty line there if it has one.
+    fn leave_table(&mut self) {
+        let next = self.caret.b + 1;
+        if self.blocks.get(next).is_some_and(|b| b.kind == Kind::Text && b.text.is_empty()) {
+            self.move_to(pos(next, 0), false);
+        } else {
+            self.new_block_below(self.caret.b);
+        }
+    }
+
     /// Adds an empty paragraph below block `i` without splitting it.
     pub fn new_block_below(&mut self, i: usize) {
         self.checkpoint();
@@ -510,7 +540,8 @@ impl Editor {
         self.remove_selection();
         self.leave_solid();
         let (at, s, l) = (self.caret, self.typing_style(), self.typing_link());
-        let ins: Vec<Ch> = text.chars().map(|c| Ch { c, s: if c == '\n' { s & !CODE } else { s }, l }).collect();
+        let ins = text.chars().map(|c| Ch { c, s: if c == '\n' { s & !CODE } else { s }, l });
+        let ins: Vec<Ch> = if self.kind() == Kind::Table { ins.map(table::into_cell).collect() } else { ins.collect() };
         let c = at.c + ins.len();
         self.edit(at.b).text.splice(at.c..at.c, ins);
         self.done(pos(at.b, c));
@@ -518,6 +549,9 @@ impl Editor {
 
     fn remove_selection(&mut self) {
         let Some((a, z)) = self.selection() else { return };
+        if (a.b..=z.b).any(|i| self.block(i).kind == Kind::Table) {
+            return self.remove_around_tables(a, z);
+        }
         let tail = self.block(z.b).text[z.c..].to_vec();
         let first = self.edit(a.b);
         first.text.truncate(a.c);
@@ -531,6 +565,189 @@ impl Editor {
         self.anchor = a;
         self.pending = None;
         self.normalize();
+    }
+
+    /// Tables keep their shape: selected cells are emptied, and only a table selected from its
+    /// first to its last character goes away.
+    fn remove_around_tables(&mut self, a: Pos, z: Pos) {
+        let whole = |e: &Self, i: usize| a <= pos(i, 0) && z >= pos(i, e.len(i)) && a.b != z.b;
+        let kept = |e: &Self, i: usize| e.block(i).kind == Kind::Table && !whole(e, i);
+        let (keep_a, keep_z) = (kept(self, a.b), kept(self, z.b));
+        if keep_z {
+            let from = if a.b == z.b { a.c } else { 0 };
+            self.empty_cells(z.b, from, z.c);
+        }
+        if keep_a && a.b != z.b {
+            self.empty_cells(a.b, a.c, self.len(a.b));
+        }
+        if a.b != z.b {
+            for i in [a.b, z.b] {
+                if self.block(i).kind == Kind::Table && whole(self, i) {
+                    let indent = self.block(i).indent;
+                    self.blocks[i] = Rc::new(Block::new(Kind::Text, indent, ""));
+                }
+            }
+            let tail = if keep_z { Vec::new() } else { self.block(z.b).text.get(z.c..).unwrap_or_default().to_vec() };
+            let mut last = z.b;
+            if !keep_a {
+                let first = self.edit(a.b);
+                first.text.truncate(a.c);
+                if first.kind.is_solid() {
+                    first.kind = Kind::Text;
+                    first.lang.clear();
+                }
+                append(first, tail);
+            } else if !tail.is_empty() {
+                self.edit(z.b).text = tail;
+                last -= 1;
+            }
+            if keep_z {
+                last -= 1;
+            }
+            self.blocks.drain(a.b + 1..=last);
+        }
+        self.caret = a;
+        self.anchor = a;
+        self.pending = None;
+        self.normalize();
+    }
+
+    fn empty_cells(&mut self, i: usize, from: usize, to: usize) {
+        let mut c = 0;
+        self.edit(i).text.retain(|ch| {
+            c += 1;
+            !(from < c && c <= to) || table::is_edge(ch.c)
+        });
+    }
+
+    // ------------------------------------------------------------ tables
+
+    /// The table cell at `p`, if it is in a table.
+    pub fn cell(&self, p: Pos) -> Option<Cell> {
+        let b = self.block(p.b);
+        (b.kind == Kind::Table).then(|| table::cell_at(&b.text, p.c))
+    }
+
+    /// Goes to the next cell or the one before, adding a row at the end.
+    fn step_cell(&mut self, cell: Cell, back: bool) {
+        let b = self.caret.b;
+        let all = table::cells(&self.block(b).text);
+        let n = all.iter().position(|c| *c == cell).unwrap_or(0);
+        let to = if back { n.checked_sub(1) } else { Some(n + 1) };
+        match to.map(|n| all.get(n)) {
+            Some(Some(c)) => self.move_to(pos(b, c.end), false),
+            Some(None) => {
+                self.table_op(b, TableOp::RowBelow);
+                let start = table::cells(&self.block(b).text)[n + 1].start;
+                self.move_to(pos(b, start), false);
+            }
+            None => {}
+        }
+    }
+
+    /// Changes the shape of table `i`, next to the caret's cell or else at its end.
+    pub fn table_op(&mut self, i: usize, op: TableOp) {
+        let mut cells = table::read(&self.block(i).text);
+        let at = if self.caret.b == i { self.caret.c } else { self.len(i) };
+        let Some(Cell { mut row, mut col, .. }) = self.cell(pos(i, at)) else { return };
+        let mut letters: Vec<char> = self.block(i).lang.chars().collect();
+        let width = letters.len();
+        self.checkpoint();
+        match op {
+            TableOp::RowAbove | TableOp::RowBelow => {
+                row += (op == TableOp::RowBelow) as usize;
+                cells.insert(row, vec![Vec::new(); width]);
+            }
+            TableOp::ColumnLeft | TableOp::ColumnRight => {
+                col += (op == TableOp::ColumnRight) as usize;
+                cells.iter_mut().for_each(|r| r.insert(col, Vec::new()));
+                letters.insert(col, '-');
+            }
+            TableOp::DeleteRow if cells.len() > 1 => {
+                cells.remove(row);
+                row = row.min(cells.len() - 1);
+            }
+            TableOp::DeleteColumn if width > 1 => {
+                cells.iter_mut().for_each(|r| drop(r.remove(col)));
+                letters.remove(col);
+                col = col.min(width - 2);
+            }
+            TableOp::DeleteRow | TableOp::DeleteColumn => {
+                // Nothing would be left of the table.
+                let indent = self.block(i).indent;
+                self.blocks[i] = Rc::new(Block::new(Kind::Text, indent, ""));
+                return self.done(pos(i, 0));
+            }
+            TableOp::Align(to) => letters[col] = if letters[col] == to { '-' } else { to },
+        }
+        let b = self.edit(i);
+        b.text = table::write(&cells);
+        b.lang = letters.into_iter().collect();
+        self.goto_cell(i, row, col);
+    }
+
+    /// Adds an empty row below the table or a column on its right, and goes there.
+    pub fn grow_table(&mut self, i: usize, column: bool) {
+        let cells = table::cells(&self.block(i).text);
+        let last = cells[cells.len() - 1];
+        let from = cells.iter().find(|c| if column { c.col == last.col } else { c.row == last.row });
+        self.move_to(pos(i, from.map_or(0, |c| c.end)), false);
+        self.table_op(i, if column { TableOp::ColumnRight } else { TableOp::RowBelow });
+    }
+
+    fn goto_cell(&mut self, i: usize, row: usize, col: usize) {
+        let cell = table::cells(&self.block(i).text).into_iter().find(|c| (c.row, c.col) == (row, col));
+        self.done(pos(i, cell.map_or(0, |c| c.end)));
+    }
+
+    /// Writes the cells of another table over this one, starting at the caret and growing as needed.
+    fn fill_cells(&mut self, from: &Block) {
+        let i = self.caret.b;
+        let Some(at) = self.cell(self.caret) else { return };
+        let mut cells = table::read(&self.block(i).text);
+        let new = table::read(&from.text);
+        let (mut row, mut col) = (at.row, at.col);
+        for (r, line) in new.into_iter().enumerate() {
+            row = at.row + r;
+            if row == cells.len() {
+                cells.push(Vec::new());
+            }
+            for (c, cell) in line.into_iter().enumerate() {
+                col = at.col + c;
+                if col >= cells[row].len() {
+                    cells[row].resize(col + 1, Vec::new());
+                }
+                cells[row][col] = cell;
+            }
+        }
+        self.edit(i).text = table::write(&cells);
+        self.normalize();
+        self.goto_cell(i, row, col);
+    }
+
+    /// Sets the width a picture is shown at; 0 is its own size.
+    pub fn set_width(&mut self, i: usize, width: u32) {
+        let Some((file, old, about)) = self.block(i).image() else { return };
+        if old != width {
+            let new = Block::picture(self.block(i).indent, file, width, about);
+            self.checkpoint();
+            self.blocks[i] = Rc::new(new);
+            self.revision += 1;
+        }
+    }
+
+    pub fn set_about(&mut self, i: usize, about: &str) {
+        let Some((file, width, _)) = self.block(i).image() else { return };
+        let new = Block::picture(self.block(i).indent, file, width, about);
+        self.checkpoint();
+        self.blocks[i] = Rc::new(new);
+        self.revision += 1;
+    }
+
+    /// Adds a picture where the caret is.
+    pub fn insert_picture(&mut self, file: &str) {
+        self.checkpoint();
+        self.place_solid(self.caret.b, Block::picture(0, file, 0, ""));
     }
 
     pub fn delete_selection(&mut self) -> bool {
@@ -548,6 +765,18 @@ impl Editor {
             return;
         }
         let at = self.caret;
+        if let Some(cell) = self.cell(at).filter(|c| c.start == at.c) {
+            // Between cells there is nothing to delete; an empty table goes as a whole.
+            if at.c > 0 {
+                return self.step_cell(cell, true);
+            }
+            if self.block(at.b).text.iter().all(|c| table::is_edge(c.c)) {
+                self.checkpoint();
+                self.edit(at.b).text.clear();
+                self.convert(at.b, Kind::Text);
+            }
+            return;
+        }
         if at.c > 0 {
             self.checkpoint_run(Run::Deleting);
             let to = if word { self.word_left(at) } else { self.left(at) };
@@ -582,6 +811,9 @@ impl Editor {
             return;
         }
         let at = self.caret;
+        if self.cell(at).is_some_and(|c| c.end == at.c && at.c < self.len(at.b)) {
+            return;
+        }
         if at.c < self.len(at.b) {
             self.checkpoint_run(Run::Deleting);
             let to = if word { self.word_right(at) } else { self.right(at) };
@@ -603,6 +835,20 @@ impl Editor {
     }
 
     fn join(&mut self, into: usize, from: usize) {
+        let table = |i: usize| self.block(i).kind == Kind::Table;
+        if table(into) || table(from) {
+            // Text cannot flow in or out of a table, but an empty line next to it can go.
+            let caret = if self.caret.b == from { pos(into, self.len(into)) } else { self.caret };
+            if !table(from) && self.len(from) == 0 {
+                self.blocks.remove(from);
+                return self.done(caret);
+            }
+            if !table(into) && into > 0 && self.len(into) == 0 {
+                self.blocks.remove(into);
+                return self.done(pos(into, 0));
+            }
+            return self.done(caret);
+        }
         let tail = self.block(from).text.clone();
         let c = self.len(into);
         append(self.edit(into), tail);
@@ -617,11 +863,19 @@ impl Editor {
         if to == Kind::Divider {
             return self.place_solid(i, Block::new(to, 0, ""));
         }
+        let was = self.block(i).kind;
         let b = self.edit(i);
         b.kind = to;
-        if to != Kind::Code {
+        if to != Kind::Code && to != was {
             b.lang.clear();
         }
+        if to == Kind::Table && was != to {
+            let text = std::mem::take(&mut b.text);
+            b.text = text.into_iter().map(table::into_cell).chain(chars("\t\t\n\t\t\n\t\t", 0)).collect();
+        } else if was == Kind::Table && was != to {
+            b.text.iter_mut().for_each(|c| *c = table::out_of_cell(if c.c == '\t' { Ch { c: ' ', ..*c } } else { *c }));
+        }
+        let b = self.edit(i);
         if !to.is_styled() {
             b.text.iter_mut().for_each(|c| (c.s, c.l) = (0, 0));
         }
@@ -636,7 +890,7 @@ impl Editor {
         let indent = here.indent;
         block.indent = indent;
         let mut at = i;
-        if here.text.is_empty() && !here.kind.is_solid() && here.kind != Kind::Title {
+        if here.text.is_empty() && !here.kind.is_solid() && !matches!(here.kind, Kind::Title | Kind::Table) {
             self.blocks[i] = Rc::new(block);
         } else {
             self.insert_after(i, block);
@@ -665,13 +919,19 @@ impl Editor {
             return self.convert(*range.end(), to);
         }
         let (caret, anchor) = (self.caret, self.anchor);
+        let end = *range.end();
+        if to == Kind::Table && self.blocks.get(end + 1).is_none_or(|b| b.kind != Kind::Text) {
+            // Leave a line to go on writing after the table.
+            let indent = self.block(end).indent;
+            self.blocks.insert(subtree_end(&self.blocks, end), Rc::new(Block::new(Kind::Text, indent, "")));
+        }
         for i in range {
             if !self.block(i).kind.is_solid() {
                 self.convert(i, to);
             }
         }
-        self.caret = caret;
-        self.anchor = anchor;
+        self.caret = self.clamp(caret);
+        self.anchor = self.clamp(anchor);
     }
 
     fn shift_subtree(&mut self, i: usize, by: i8) {
@@ -684,6 +944,9 @@ impl Editor {
     pub fn indent(&mut self, out: bool) {
         if self.kind() == Kind::Code && self.selection().is_none() && !out {
             return self.insert_text("  ");
+        }
+        if let Some(cell) = self.cell(self.caret).filter(|_| self.anchor.b == self.caret.b) {
+            return self.step_cell(cell, out);
         }
         let (caret, anchor) = (self.caret, self.anchor);
         let range = self.selected_blocks();
@@ -796,11 +1059,12 @@ impl Editor {
             let from = if i == a.b { a.c } else { 0 };
             let to = if i == z.b { z.c } else { self.len(i) };
             for c in &mut self.edit(i).text[from..to] {
-                if bit != CODE || c.c != '\n' {
+                if bit != CODE || !matches!(c.c, '\n' | BREAK) {
                     c.s = if on { c.s | bit } else { c.s & !bit };
                 }
             }
         }
+        self.normalize();
         self.revision += 1;
     }
 
@@ -810,7 +1074,8 @@ impl Editor {
         for i in (a.b..=z.b).filter(|&i| self.block(i).kind.is_styled()) {
             let from = if i == a.b { a.c } else { 0 };
             let to = if i == z.b { z.c } else { self.len(i) };
-            for c in self.block(i).text[from..to].iter().filter(|c| c.c != '\n') {
+            let table = self.block(i).kind == Kind::Table;
+            for c in self.block(i).text[from..to].iter().filter(|c| !matches!(c.c, '\n' | BREAK) && !(table && c.c == '\t')) {
                 if c.s & bit == 0 {
                     return false;
                 }
@@ -827,8 +1092,20 @@ impl Editor {
         let mut out: Vec<Block> = self.blocks[a.b..=z.b].iter().map(|b| (**b).clone()).collect();
         let last = out.len() - 1;
         out[last].text.truncate(z.c);
+        let skipped = self.cell(a).map_or(0, |c| c.col);
         out[0].text.drain(..a.c);
-        if last == 0 || a.c > 0 {
+        if out[0].kind == Kind::Table && out[0].text.iter().any(|c| table::is_edge(c.c)) {
+            if out[0].text.iter().any(|c| c.c == '\n') {
+                // The first row begins somewhere in the middle; keep its cells in their columns.
+                out[0].text.splice(0..0, chars(&"\t".repeat(skipped), 0));
+            } else {
+                out[0].lang = out[0].lang.chars().skip(skipped).collect();
+            }
+        } else if out[0].kind == Kind::Table {
+            out[0].kind = Kind::Text;
+            out[0].lang.clear();
+            out[0].text.iter_mut().for_each(|c| *c = table::out_of_cell(*c));
+        } else if last == 0 || a.c > 0 {
             out[0].kind = Kind::Text;
         } else if out[0].kind == Kind::Title {
             out[0].kind = Kind::H1;
@@ -843,6 +1120,32 @@ impl Editor {
         if matches!(self.kind(), Kind::Title | Kind::Code) {
             let rcs: Blocks = new.into_iter().map(Rc::new).collect();
             return self.insert_text(&markdown::to_clipboard(&rcs));
+        }
+        if self.kind() == Kind::Table {
+            match &new[..] {
+                [one] if one.kind == Kind::Table => {
+                    self.checkpoint();
+                    self.remove_selection();
+                    return self.fill_cells(one);
+                }
+                [one] if !one.kind.is_solid() => {
+                    self.checkpoint();
+                    self.remove_selection();
+                    let at = self.caret;
+                    let text: Vec<Ch> = one.text.iter().map(|&c| table::into_cell(c)).collect();
+                    let end = at.c + text.len();
+                    self.edit(at.b).text.splice(at.c..at.c, text);
+                    return self.done(pos(at.b, end));
+                }
+                _ => {
+                    // Several blocks do not fit in a cell, so they go below the table.
+                    let below = subtree_end(&self.blocks, self.caret.b) - 1;
+                    self.checkpoint();
+                    self.remove_selection();
+                    let indent = self.block(self.caret.b).indent;
+                    self.insert_after(below.min(self.blocks.len() - 1), Block::new(Kind::Text, indent, ""));
+                }
+            }
         }
         self.checkpoint();
         self.remove_selection();
@@ -863,7 +1166,7 @@ impl Editor {
             i += 1;
             self.blocks.insert(i, Rc::new(b));
         }
-        if !self.block(i).kind.is_styled() && !tail.is_empty() {
+        if (!self.block(i).kind.is_styled() || self.block(i).kind == Kind::Table) && !tail.is_empty() {
             i += 1;
             self.blocks.insert(i, Rc::new(Block::new(Kind::Text, here.indent, "")));
         }
@@ -952,14 +1255,15 @@ impl Editor {
     }
 
     pub fn select_word(&mut self, p: Pos) {
-        let t = &self.block(p.b).text;
-        if t.is_empty() {
+        let bounds = self.cell(p).map_or((0, self.len(p.b)), |c| (c.start, c.end));
+        let t = &self.block(p.b).text[..bounds.1];
+        if bounds.0 == bounds.1 {
             return self.move_to(p, false);
         }
         let class = |i: usize| if t[i].c.is_whitespace() { 0 } else { 1 + is_word(t[i].c) as u8 };
         let hit = p.c.min(t.len() - 1);
         let (mut a, mut z) = (hit, hit);
-        while a > 0 && class(a - 1) == class(hit) {
+        while a > bounds.0 && class(a - 1) == class(hit) {
             a -= 1;
         }
         while z < t.len() && class(z) == class(hit) {
@@ -968,11 +1272,11 @@ impl Editor {
         self.select(pos(p.b, a), pos(p.b, z));
     }
 
-    /// First press selects the block's text, second press the whole page.
+    /// First press selects the block's text or the table's cell, second press the whole page.
     pub fn select_all(&mut self) {
         let b = self.caret.b;
-        let block = (pos(b, 0), pos(b, self.len(b)));
-        if self.len(b) == 0 || self.selection().is_some_and(|s| s == block || s.0.b != s.1.b) {
+        let block = self.cell(self.caret).map_or((pos(b, 0), pos(b, self.len(b))), |c| (pos(b, c.start), pos(b, c.end)));
+        if block.0 == block.1 || self.selection().is_some_and(|s| s == block || s.0.b != s.1.b) {
             let last = self.blocks.len() - 1;
             self.select(pos(0, 0), pos(last, self.len(last)));
         } else {
@@ -984,7 +1288,7 @@ impl Editor {
 /// Adds text to a block, dropping styles the block cannot hold.
 fn append(to: &mut Block, text: Vec<Ch>) {
     let styled = to.kind.is_styled();
-    to.text.extend(text.into_iter().map(|c| if styled { c } else { Ch { s: 0, l: 0, ..c } }));
+    to.text.extend(text.into_iter().map(|c| table::out_of_cell(if styled { c } else { Ch { s: 0, l: 0, ..c } })));
 }
 
 fn is_word(c: char) -> bool {
@@ -993,8 +1297,8 @@ fn is_word(c: char) -> bool {
 
 /// Whether `b` is drawn as part of the character `a` before it.
 fn glued(a: char, b: char) -> bool {
-    a == '\u{200d}'
-        || matches!(b, '\u{200d}' | '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}' | '\u{20d0}'..='\u{20ff}' | '\u{1f3fb}'..='\u{1f3ff}')
+    !table::is_edge(a) && !table::is_edge(b) && (a == '\u{200d}'
+        || matches!(b, '\u{200d}' | '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}' | '\u{20d0}'..='\u{20ff}' | '\u{1f3fb}'..='\u{1f3ff}'))
 }
 
 #[cfg(test)]
@@ -1212,6 +1516,107 @@ mod tests {
         assert_eq!(show(&e), [row(Kind::Text, 0, "a")]);
     }
 
+    fn table() -> Editor {
+        let mut e = typed("x");
+        e.backspace(false);
+        e.turn_into(1..=1, Kind::Table);
+        e
+    }
+
+    #[test]
+    fn tables_are_filled_with_tab_and_enter() {
+        let mut e = table();
+        for (text, back) in [("a", false), ("b", false), ("**c**", true)] {
+            feed(&mut e, text);
+            e.indent(back);
+        }
+        assert_eq!(e.block(1).plain(), "a\tb\tc\n\t\t\n\t\t");
+        assert_eq!((e.block(1).text[4].s, e.cell(e.caret).unwrap().col), (BOLD, 1));
+        e.enter();
+        e.type_char('d');
+        e.soft_break();
+        feed(&mut e, "# e");
+        assert_eq!(e.block(1).plain(), "a\tb\tc\n\td\u{2028}# e\t\n\t\t");
+        e.enter();
+        e.enter();
+        feed(&mut e, "after");
+        assert_eq!((e.caret, e.block(2).plain().as_str()), (pos(2, 5), "after"));
+        // Past the last cell a new row begins.
+        e.move_to(pos(1, e.len(1)), false);
+        e.indent(false);
+        assert_eq!(e.cell(e.caret).map(|c| (c.row, c.col)), Some((3, 0)));
+    }
+
+    #[test]
+    fn deleting_keeps_the_shape_of_a_table() {
+        let mut e = table();
+        e.insert_text("one two");
+        e.indent(false);
+        e.insert_text("b");
+        e.indent(false);
+        e.backspace(false);
+        assert_eq!((e.block(1).plain().as_str(), e.caret), ("one two\tb\t\n\t\t\n\t\t", pos(1, 9)));
+        e.select(pos(1, 4), pos(1, 9));
+        e.type_char('x');
+        assert_eq!(e.block(1).plain(), "one x\t\t\n\t\t\n\t\t");
+        e.move_to(pos(1, 5), false);
+        e.delete(false);
+        assert_eq!(e.len(1), 13);
+        // Text around it does not flow in, and a table selected as a whole goes.
+        e.move_to(pos(2, 0), false);
+        feed(&mut e, "end");
+        e.move_to(pos(2, 0), false);
+        e.backspace(false);
+        assert_eq!((e.blocks.len(), e.block(2).plain().as_str()), (3, "end"));
+        e.select(pos(1, 2), pos(2, 1));
+        e.backspace(false);
+        assert_eq!((e.block(1).plain().as_str(), e.block(2).plain().as_str()), ("on\t\t\n\t\t\n\t\t", "nd"));
+        e.select(pos(0, 0), pos(2, 1));
+        e.backspace(false);
+        assert_eq!((e.blocks.len(), e.block(0).plain().as_str()), (2, "d"));
+    }
+
+    #[test]
+    fn rows_and_columns_come_and_go() {
+        let mut e = table();
+        e.insert_text("a");
+        e.table_op(1, TableOp::ColumnLeft);
+        e.table_op(1, TableOp::Align('r'));
+        e.table_op(1, TableOp::RowBelow);
+        assert_eq!((e.block(1).plain().as_str(), e.block(1).lang.as_str()), ("\ta\t\t\n\t\t\t\n\t\t\t\n\t\t\t", "r---"));
+        for _ in 0..3 {
+            e.table_op(1, TableOp::DeleteRow);
+            e.table_op(1, TableOp::DeleteColumn);
+        }
+        assert_eq!((e.block(1).kind, e.block(1).lang.len()), (Kind::Table, 1));
+        e.table_op(1, TableOp::DeleteColumn);
+        assert_eq!(e.block(1).kind, Kind::Text);
+        e.undo();
+        assert_eq!(e.block(1).kind, Kind::Table);
+    }
+
+    #[test]
+    fn cells_are_copied_and_pasted_in_place() {
+        let mut e = table();
+        let sheet = table::from_tabs("1\t2\n3\t4\n").unwrap();
+        e.indent(false);
+        e.indent(false);
+        e.paste(vec![sheet]);
+        assert_eq!(e.block(1).plain(), "\t\t1\t2\n\t\t3\t4\n\t\t\t");
+        e.select(pos(1, 4), pos(1, 10));
+        let part = e.copy();
+        assert_eq!((part[0].kind, part[0].plain().as_str()), (Kind::Table, "\t\t\t2\n\t\t3\t"));
+        e.move_to(pos(1, 2), false);
+        e.paste(vec![Block::new(Kind::Text, 0, "x\ny")]);
+        assert!(e.block(1).plain().starts_with("\t\tx\u{2028}y1\t2\n"));
+        // Copied from a cell and pasted in a line of text, it is ordinary text again.
+        e.select(pos(1, 2), pos(1, 5));
+        let part = e.copy();
+        e.move_to(pos(2, 0), false);
+        e.paste(part);
+        assert_eq!((e.block(2).kind, e.block(2).plain().as_str()), (Kind::Text, "x\ny"));
+    }
+
     /// Random operations must never panic, hide the caret or produce an unsavable page.
     #[test]
     fn random_editing_never_breaks_the_document() {
@@ -1227,7 +1632,7 @@ mod tests {
             for _ in 0..120 {
                 let vis = visible(&e.blocks);
                 let b = vis[rnd(vis.len())];
-                match rnd(25) {
+                match rnd(29) {
                     0..=7 => e.type_char(['a', ' ', '-', '`', '*', '#', '>', '['][rnd(8)]),
                     8 | 9 => e.enter(),
                     10 => e.backspace(rnd(2) == 0),
@@ -1247,7 +1652,7 @@ mod tests {
                     19 => e.undo(),
                     20 => e.redo(),
                     21 => {
-                        let to = [Kind::Code, Kind::Divider, Kind::Toggle { open: false }, Kind::H1][rnd(4)];
+                        let to = [Kind::Code, Kind::Divider, Kind::Toggle { open: false }, Kind::H1, Kind::Table, Kind::Table][rnd(6)];
                         e.turn_into(e.selected_blocks(), to)
                     }
                     22 => {
@@ -1255,6 +1660,12 @@ mod tests {
                         e.paste(frag)
                     }
                     23 => e.insert_link("1.md", "Some [page]"),
+                    24 => e.insert_picture("images/1.png"),
+                    25 => e.soft_break(),
+                    26 | 27 => {
+                        use TableOp::*;
+                        e.table_op(b, [RowAbove, RowBelow, ColumnLeft, ColumnRight, DeleteRow, DeleteColumn, Align('c')][rnd(7)])
+                    }
                     _ => e.toggle_style([BOLD, CODE][rnd(2)]),
                 }
                 assert_eq!(e.blocks[0].kind, Kind::Title);
@@ -1262,6 +1673,11 @@ mod tests {
                 assert_eq!((e.caret, e.anchor), (e.clamp(e.caret), e.clamp(e.anchor)));
                 assert!(e.blocks.windows(2).all(|w| w[1].indent <= w[0].indent + 1));
                 assert!(visible(&e.blocks).contains(&e.caret.b));
+                for b in e.blocks.iter().filter(|b| b.kind == Kind::Table) {
+                    let mut fixed = (**b).clone();
+                    table::repair(&mut fixed);
+                    assert_eq!(fixed, **b, "tables keep their shape");
+                }
                 if e.blocks.len() > 200 {
                     break;
                 }

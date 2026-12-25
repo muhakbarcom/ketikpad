@@ -8,7 +8,9 @@ mod editor;
 mod markdown;
 mod menu;
 mod model;
+mod picture;
 mod store;
+mod table;
 mod update;
 mod view;
 
@@ -20,13 +22,16 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        System::{Com::CoTaskMemFree, LibraryLoader::GetModuleHandleW, Registry::*, Threading::CreateMutexW},
+        System::{Com::*, LibraryLoader::GetModuleHandleW, Registry::*, Threading::CreateMutexW},
         UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::Ime::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
 
 const TIMER_SAVE: usize = 1;
 const TIMER_CARET: usize = 2;
+const TIMER_TIP: usize = 3;
+/// Posted to ourselves to ask for picture files.
+const WM_PICK: u32 = WM_APP + 2;
 const CLASS: PCWSTR = w!("SlashPadWindow");
 
 struct Window {
@@ -47,14 +52,20 @@ impl Window {
                 self.save_pending = true;
                 SetTimer(Some(hwnd), TIMER_SAVE, 600, None);
             }
-            if let Some(request) = self.app.request.take() {
+            if std::mem::take(&mut self.app.tip_wait) {
+                SetTimer(Some(hwnd), TIMER_TIP, 450, None);
+            }
+            // Posted, so these run after this handler has let go of the state.
+            let request = self.app.request.take();
+            if request == Some(Request::PickPictures) {
+                let _ = PostMessageW(Some(hwnd), WM_PICK, WPARAM(0), LPARAM(0));
+            } else if let Some(request) = request {
                 let command = match request {
                     Request::Minimize => SC_MINIMIZE,
                     Request::Maximize if self.app.maximized => SC_RESTORE,
                     Request::Maximize => SC_MAXIMIZE,
-                    Request::Close => SC_CLOSE,
+                    _ => SC_CLOSE,
                 };
-                // Posted, so it runs after this handler has let go of the state.
                 let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0));
             }
             let title = self.app.title();
@@ -110,6 +121,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         return remove_title_bar(hwnd, wp, lp);
     }
     let cell = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Window>).as_ref();
+    if msg == WM_PICK {
+        // The window goes on painting while this is open, so nothing may be borrowed.
+        let files = pick_pictures(hwnd).unwrap_or_default();
+        if let Some(mut win) = cell.and_then(|c| c.try_borrow_mut().ok()) {
+            win.app.add_files(&files);
+            win.sync(hwnd);
+        }
+        return LRESULT(0);
+    }
     // Some calls below make Windows send further messages before they return.
     // The state is busy then, and the default handling is right for those.
     if let Some(mut win) = cell.and_then(|c| c.try_borrow_mut().ok()) {
@@ -121,6 +141,25 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         PostQuitMessage(0);
     }
     DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+fn pick_pictures(hwnd: HWND) -> Result<Vec<PathBuf>> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let types = w!("*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.tif;*.tiff");
+        dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: types }])?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)?;
+        dialog.Show(Some(hwnd))?;
+        let chosen = dialog.GetResults()?;
+        let mut files = Vec::new();
+        for n in 0..chosen.GetCount()? {
+            let name = chosen.GetItemAt(n)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            files.push(PathBuf::from(HSTRING::from_wide(name.as_wide()).to_os_string()));
+            CoTaskMemFree(Some(name.0 as _));
+        }
+        Ok(files)
+    }
 }
 
 unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -227,6 +266,15 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             app.on_mouse_up();
             let _ = ReleaseCapture();
         }
+        WM_DROPFILES => {
+            let list = HDROP(wp.0 as _);
+            let mut p = POINT::default();
+            let _ = DragQueryPoint(list, &mut p);
+            let files = clipboard::dropped(list);
+            DragFinish(list);
+            let s = scale_of(hwnd);
+            app.drop_files(&files, p.x as f32 / s, p.y as f32 / s);
+        }
         WM_MBUTTONDOWN => {
             let (x, y) = point(hwnd, lp);
             app.on_middle_click(x, y);
@@ -243,6 +291,7 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 Cursor::Arrow => IDC_ARROW,
                 Cursor::Hand => IDC_HAND,
                 Cursor::Text => IDC_IBEAM,
+                Cursor::Wide => IDC_SIZEWE,
             };
             SetCursor(LoadCursorW(None, id).ok());
             return Some(LRESULT(1));
@@ -253,6 +302,10 @@ unsafe fn handle(win: &mut Window, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let _ = KillTimer(Some(hwnd), TIMER_SAVE);
             win.save_pending = false;
             app.save();
+        }
+        WM_TIMER if wp.0 == TIMER_TIP => {
+            let _ = KillTimer(Some(hwnd), TIMER_TIP);
+            app.show_tip();
         }
         WM_TIMER if wp.0 == TIMER_CARET => app.caret_on = !app.caret_on,
         WM_SETFOCUS => {
@@ -454,6 +507,7 @@ fn main() -> Result<()> {
             dark_frame: None,
         }));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*state as *const _ as isize);
+        DragAcceptFiles(hwnd, true);
 
         // Apply the frame without a title bar before measuring anything.
         let keep = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;

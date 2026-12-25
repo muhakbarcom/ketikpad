@@ -4,11 +4,16 @@ use crate::canvas::{Align, Canvas, Color, Rect};
 use crate::editor::{pos, Editor, Pos};
 use crate::menu::Item;
 use crate::model::*;
+use crate::picture;
+use crate::table::{self, Cell};
 use crate::store::{Branch, Store};
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 use windows::{
     core::*,
-    Win32::Graphics::{Direct2D::ID2D1SolidColorBrush, DirectWrite::*},
+    Win32::Graphics::{
+        Direct2D::{ID2D1Bitmap, ID2D1SolidColorBrush},
+        DirectWrite::*,
+    },
 };
 
 pub const SIDEBAR_W: f32 = 240.0;
@@ -29,6 +34,14 @@ const CHILDREN_TOP: f32 = 46.0;
 const CHILD_H: f32 = 31.0;
 /// Width of each window button (minimize, maximize, close).
 const CAPTION_W: f32 = 46.0;
+/// Space around the text in a table's cell.
+const CELL_X: f32 = 10.0;
+const CELL_Y: f32 = 5.0;
+/// Columns are at least this wide while there is room.
+const CELL_W: f32 = 120.0;
+/// The narrowest a picture can be made.
+pub const PICTURE_MIN: f32 = 60.0;
+const ABOUT_H: f32 = 24.0;
 
 pub struct Theme {
     pub background: Color,
@@ -121,6 +134,12 @@ pub enum Hit {
     Handle(usize),
     Plus(usize),
     Flip(usize),
+    Picture(usize),
+    /// The right edge of a picture.
+    Resize(usize),
+    /// The strips along the edges of a table.
+    AddRow(usize),
+    AddColumn(usize),
     PopupRow(usize),
     Style(u8),
     /// Turn the selected text into a link.
@@ -235,6 +254,8 @@ pub struct Scene<'a> {
     /// Whether the selected text can become a link.
     pub can_link: bool,
     pub mouse: Option<(f32, f32)>,
+    /// The mouse has rested on something long enough to say what it is.
+    pub tip: bool,
     /// Block being dragged and the gap it would land in, as a visible-row index.
     pub drop: Option<(usize, usize)>,
     /// Page being dragged in the side bar, and where it would go.
@@ -269,15 +290,113 @@ pub struct TextBox {
     /// First UTF-16 offset, top and height of every wrapped line.
     lines: Vec<(u32, f32, f32)>,
     pub height: f32,
+    /// A table's cells; the fields above are only stand-ins then.
+    grid: Option<Grid>,
+}
+
+/// The cells of a table, and the lines between them.
+struct Grid {
+    cells: Vec<(Cell, TextBox)>,
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+}
+
+impl Grid {
+    fn at(&self, c: usize) -> &(Cell, TextBox) {
+        self.cells.iter().find(|(cell, _)| c <= cell.end).unwrap_or(&self.cells[self.cells.len() - 1])
+    }
+
+    fn area(&self, cell: &Cell) -> Rect {
+        let (x, y) = (self.xs[cell.col], self.ys[cell.row]);
+        Rect::new(x, y, self.xs[cell.col + 1] - x, self.ys[cell.row + 1] - y)
+    }
+
+    fn origin(&self, cell: &Cell) -> (f32, f32) {
+        (self.xs[cell.col] + CELL_X, self.ys[cell.row] + CELL_Y)
+    }
+
+    fn hit(&self, x: f32, y: f32) -> usize {
+        let find = |edges: &[f32], v: f32| edges[1..edges.len() - 1].partition_point(|&e| e <= v);
+        let (col, row) = (find(&self.xs, x), find(&self.ys, y));
+        let (cell, text) = &self.cells[row * (self.xs.len() - 1) + col];
+        let (ox, oy) = self.origin(cell);
+        cell.start + text.hit(x - ox, y - oy)
+    }
+
+    fn rects(&self, from: usize, to: usize) -> Vec<Rect> {
+        let mut out = Vec::new();
+        for (cell, text) in self.cells.iter().filter(|(c, _)| c.start <= to && c.end >= from) {
+            if from <= cell.start && to >= cell.end && to - from > cell.end - cell.start {
+                out.push(self.area(cell));
+                continue;
+            }
+            let (ox, oy) = self.origin(cell);
+            let (a, z) = (from.max(cell.start) - cell.start, to.min(cell.end) - cell.start);
+            out.extend(text.rects(a, z).into_iter().map(|r| Rect::new(r.x + ox, r.y + oy, r.w, r.h)));
+        }
+        out
+    }
 }
 
 impl TextBox {
+    /// One line up or down from `c`, aiming for `x`; `None` where the block ends.
+    fn step(&self, c: usize, x: f32, down: bool) -> Option<usize> {
+        let Some(g) = &self.grid else {
+            let (_, top, h) = self.caret(c);
+            let y = if down { top + h + 1.0 } else { top - 1.0 };
+            return (0.0..self.height).contains(&y).then(|| self.hit(x, y));
+        };
+        let (cell, text) = g.at(c);
+        let (ox, _) = g.origin(cell);
+        if let Some(to) = text.step(c - cell.start, x - ox, down) {
+            return Some(cell.start + to);
+        }
+        let row = if down { cell.row + 1 } else { cell.row.checked_sub(1)? };
+        let (next, text) = g.cells.iter().find(|(c, _)| (c.row, c.col) == (row, cell.col))?;
+        Some(next.start + text.hit(x - ox, if down { 0.0 } else { text.height }))
+    }
+
+    /// Start or end of the wrapped line `c` is on.
+    fn edge(&self, c: usize, end: bool) -> usize {
+        if let Some(g) = &self.grid {
+            let (cell, text) = g.at(c);
+            return cell.start + text.edge(c - cell.start, end);
+        }
+        let (_, top, h) = self.caret(c);
+        self.hit(if end { 1e6 } else { -1.0 }, top + h / 2.0)
+    }
+
+    /// Finds out where the lines are.
+    fn measured(self) -> Result<Self> {
+        unsafe {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            self.layout.GetMetrics(&mut m)?;
+            let mut found = vec![DWRITE_LINE_METRICS::default(); m.lineCount.max(1) as usize];
+            let mut n = 0;
+            self.layout.GetLineMetrics(Some(&mut found), &mut n)?;
+            let (mut start, mut top) = (0, 0.0);
+            let lines = found.iter().map(|l| {
+                let line = (start, top, l.height);
+                start += l.length;
+                top += l.height;
+                line
+            });
+            Ok(Self { lines: lines.collect(), height: m.height, ..self })
+        }
+    }
+
     fn line_of(&self, offset: u32) -> usize {
         self.lines.partition_point(|l| l.0 <= offset).saturating_sub(1)
     }
 
     /// x of the gap before character `c`, plus top and height of its line.
     fn caret(&self, c: usize) -> (f32, f32, f32) {
+        if let Some(g) = &self.grid {
+            let (cell, text) = g.at(c);
+            let (x, y, h) = text.caret(c - cell.start);
+            let (ox, oy) = g.origin(cell);
+            return (x + ox, y + oy, h);
+        }
         let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
         unsafe {
             let _ = self.layout.HitTestTextPosition(self.offsets[c], false, &mut x, &mut y, &mut m);
@@ -287,6 +406,9 @@ impl TextBox {
     }
 
     fn hit(&self, x: f32, y: f32) -> usize {
+        if let Some(g) = &self.grid {
+            return g.hit(x, y);
+        }
         let line = self.lines.partition_point(|l| l.1 <= y).saturating_sub(1);
         let (_, top, height) = self.lines[line];
         let (mut trailing, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
@@ -304,6 +426,9 @@ impl TextBox {
     }
 
     fn rects(&self, from: usize, to: usize) -> Vec<Rect> {
+        if let Some(g) = &self.grid {
+            return g.rects(from, to);
+        }
         let (a, len) = (self.offsets[from], self.offsets[to] - self.offsets[from]);
         if len == 0 {
             return Vec::new();
@@ -333,6 +458,16 @@ pub struct Row {
     text_y: f32,
     line: f32,
     pub text: Rc<TextBox>,
+    /// Size of the picture, in a row that shows one.
+    pub picture: (f32, f32),
+}
+
+/// A picture file as far as it was needed until now.
+struct Picture {
+    /// In pixels; `None` when the file is missing or not a picture.
+    size: Option<(u32, u32)>,
+    /// Decoded for a certain width, or not decodable.
+    bitmap: Option<(u32, Option<ID2D1Bitmap>)>,
 }
 
 struct Fonts {
@@ -368,6 +503,14 @@ pub struct View {
     muted_ink: ID2D1SolidColorBrush,
     cache: HashMap<*const Block, (Rc<Block>, f32, Rc<TextBox>)>,
     pub rows: Vec<Row>,
+    /// Where the paths of pictures start.
+    pub folder: PathBuf,
+    pictures: RefCell<HashMap<String, Picture>>,
+    /// A picture being made wider or narrower, and its width for now.
+    pub resizing: Option<(usize, f32)>,
+    /// What the last tooltip said.
+    #[cfg(test)]
+    pub said: Option<&'static str>,
     numbers: Vec<u32>,
     hits: Vec<(Rect, Hit)>,
     strip: Strip,
@@ -417,6 +560,11 @@ impl View {
             dark,
             cache: HashMap::new(),
             rows: Vec::new(),
+            folder: PathBuf::new(),
+            pictures: RefCell::default(),
+            resizing: None,
+            #[cfg(test)]
+            said: None,
             numbers: Vec::new(),
             hits: Vec::new(),
             strip: Strip::default(),
@@ -465,14 +613,9 @@ impl View {
     // ------------------------------------------------------------ layout
 
     fn text_box(&self, b: &Block, width: f32) -> Result<TextBox> {
-        let mut wide = Vec::with_capacity(b.text.len());
-        let mut offsets = Vec::with_capacity(b.text.len() + 1);
-        let mut buf = [0; 2];
-        for c in &b.text {
-            offsets.push(wide.len() as u32);
-            wide.extend_from_slice(c.c.encode_utf16(&mut buf));
+        if b.kind == Kind::Table {
+            return self.table_box(b, width);
         }
-        offsets.push(wide.len() as u32);
         let font = match b.kind {
             Kind::Title => &self.fonts.title,
             Kind::H1 => &self.fonts.h1,
@@ -481,13 +624,68 @@ impl View {
             Kind::Code => &self.fonts.code,
             _ => &self.fonts.body,
         };
+        self.styled(&b.text, font, width, b.kind == (Kind::Todo { done: true }))
+    }
+
+    fn table_box(&self, b: &Block, width: f32) -> Result<TextBox> {
+        let cells = table::cells(&b.text);
+        let cols = b.lang.len().max(1);
+        let text_of = |c: &Cell, width: f32| -> Result<TextBox> {
+            let text = self.styled(&b.text[c.start..c.end], &self.fonts.body, width, false)?;
+            unsafe {
+                if c.row == 0 {
+                    text.layout.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
+                }
+                match b.lang.as_bytes().get(c.col) {
+                    Some(b'c') => text.layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?,
+                    Some(b'r') => text.layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?,
+                    _ => {}
+                }
+            }
+            text.measured()
+        };
+        let mut wanted = vec![CELL_W; cols];
+        for c in &cells {
+            let text = text_of(c, 1e5)?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            unsafe { text.layout.GetMetrics(&mut m)? };
+            wanted[c.col] = wanted[c.col].max((m.widthIncludingTrailingWhitespace + 2.0 + CELL_X * 2.0).ceil());
+        }
+        let mut xs = vec![0.0];
+        for w in fit(&wanted, width) {
+            xs.push(xs[xs.len() - 1] + w);
+        }
+        let (mut ys, mut done) = (vec![0.0], Vec::new());
+        for row in cells.chunk_by(|a, z| a.row == z.row) {
+            let mut tall = 25.0f32;
+            for c in row {
+                let text = text_of(c, xs[c.col + 1] - xs[c.col] - CELL_X * 2.0)?;
+                tall = tall.max(text.height);
+                done.push((*c, text));
+            }
+            ys.push(ys[ys.len() - 1] + tall + CELL_Y * 2.0);
+        }
+        let blank = self.styled(&[], &self.fonts.body, width, false)?;
+        let offsets = vec![0; b.text.len() + 1];
+        Ok(TextBox { height: ys[ys.len() - 1], offsets, grid: Some(Grid { cells: done, xs, ys }), ..blank })
+    }
+
+    fn styled(&self, text: &[Ch], font: &IDWriteTextFormat, width: f32, done: bool) -> Result<TextBox> {
+        let mut wide = Vec::with_capacity(text.len());
+        let mut offsets = Vec::with_capacity(text.len() + 1);
+        let mut buf = [0; 2];
+        for c in text {
+            offsets.push(wide.len() as u32);
+            wide.extend_from_slice(table::out_of_cell(*c).c.encode_utf16(&mut buf));
+        }
+        offsets.push(wide.len() as u32);
         let layout = self.canvas.layout(&wide, font, width)?;
         let range = |a: usize, z: usize| DWRITE_TEXT_RANGE { startPosition: offsets[a], length: offsets[z] - offsets[a] };
         unsafe {
             let mut a = 0;
-            while a < b.text.len() {
-                let s = b.text[a].s;
-                let z = a + b.text[a..].iter().take_while(|c| c.s == s).count();
+            while a < text.len() {
+                let s = text[a].s;
+                let z = a + text[a..].iter().take_while(|c| c.s == s).count();
                 let r = range(a, z);
                 if s & BOLD != 0 {
                     layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, r)?;
@@ -508,28 +706,76 @@ impl View {
                 }
                 a = z;
             }
-            for (a, z, _) in links(&b.text) {
+            for (a, z, _) in links(text) {
                 layout.SetUnderline(true, range(a, z))?;
                 layout.SetDrawingEffect(&self.muted_ink, range(a, z))?;
             }
-            if b.kind == (Kind::Todo { done: true }) {
-                layout.SetStrikethrough(true, range(0, b.text.len()))?;
-                layout.SetDrawingEffect(&self.muted_ink, range(0, b.text.len()))?;
+            if done {
+                layout.SetStrikethrough(true, range(0, text.len()))?;
+                layout.SetDrawingEffect(&self.muted_ink, range(0, text.len()))?;
             }
-            let mut m = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut m)?;
-            let mut found = vec![DWRITE_LINE_METRICS::default(); m.lineCount.max(1) as usize];
-            let mut n = 0;
-            layout.GetLineMetrics(Some(&mut found), &mut n)?;
-            let (mut start, mut top) = (0, 0.0);
-            let lines = found.iter().map(|l| {
-                let line = (start, top, l.height);
-                start += l.length;
-                top += l.height;
-                line
-            });
-            Ok(TextBox { lines: lines.collect(), layout, offsets, height: m.height })
         }
+        TextBox { lines: Vec::new(), layout, offsets, height: 0.0, grid: None }.measured()
+    }
+
+
+    /// Reads the size of a picture once, and says how large to show it.
+    fn picture_size(&self, file: &str, width: u32, room: f32) -> (f32, f32) {
+        let mut known = self.pictures.borrow_mut();
+        let new = || Picture { size: picture::size(&self.folder.join(file)), bitmap: None };
+        match known.entry(file.to_string()).or_insert_with(new).size {
+            Some((w, h)) => {
+                let own = w as f32 / self.pixels.2;
+                let shown = if width > 0 { width as f32 } else { own }.clamp(PICTURE_MIN.min(own), room);
+                (shown, (shown * h as f32 / w as f32).max(1.0))
+            }
+            None => (room, 56.0),
+        }
+    }
+
+    /// Looks again for pictures that could not be read before.
+    pub fn forget_missing(&mut self) {
+        self.pictures.borrow_mut().retain(|_, p| p.size.is_some());
+    }
+
+    /// Where the picture in block `i` is in the window.
+    pub fn picture_area(&self, i: usize) -> Option<Rect> {
+        self.row(i).map(|r| Rect::new(r.text_x, r.text_y - self.scroll, r.picture.0, r.picture.1))
+    }
+
+    /// The widest a picture in block `i` can be.
+    pub fn picture_room(&self, i: usize) -> f32 {
+        self.row(i).map_or(PAGE_W, |r| r.w)
+    }
+
+    /// Width a picture has by itself, before it is made to fit.
+    pub fn picture_own(&self, file: &str) -> f32 {
+        self.pictures.borrow().get(file).and_then(|p| p.size).map_or(0.0, |s| s.0 as f32 / self.pixels.2)
+    }
+
+    fn paint_picture(&self, file: &str, r: Rect) {
+        let t = self.theme();
+        let mut known = self.pictures.borrow_mut();
+        let Some(p) = known.get_mut(file) else { return };
+        if p.size.is_some() {
+            let scale = self.pixels.2;
+            let (w, h) = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
+            // While its edge is dragged, the old version is stretched instead of reading the file again.
+            let fits = |b: &(u32, Option<ID2D1Bitmap>)| b.0 == w || self.resizing.is_some() && b.1.is_some();
+            if !p.bitmap.as_ref().is_some_and(fits) {
+                let source = picture::load(&self.folder.join(file), w.max(1), h.max(1));
+                p.bitmap = Some((w, source.and_then(|s| self.canvas.bitmap(&s)).ok()));
+            }
+            if let Some((_, Some(bitmap))) = &p.bitmap {
+                // On whole pixels, so it stays sharp.
+                let snap = |v: f32| (v * scale).round() / scale;
+                return self.canvas.draw_bitmap(bitmap, Rect::new(snap(r.x), snap(r.y), w as f32 / scale, h as f32 / scale));
+            }
+        }
+        self.canvas.fill_round(r, 6.0, t.box_fill);
+        self.canvas.text("\u{EB9F}", &self.fonts.icons, Rect::new(r.x + 14.0, r.y, 22.0, r.h), t.muted, Align::Center);
+        let text = Rect::new(r.x + 46.0, r.y, (r.w - 60.0).max(0.0), r.h);
+        self.canvas.text(&format!("Picture not found: {file}"), &self.fonts.label, text, t.muted, Align::Left);
     }
 
     pub fn layout(&mut self, ed: &Editor, sidebar: bool) {
@@ -542,6 +788,8 @@ impl View {
         let mut old = std::mem::take(&mut self.cache);
         self.rows.clear();
         self.numbers = numbering(&ed.blocks);
+        let used = |f: &String| ed.blocks.iter().any(|b| b.image().is_some_and(|i| i.0 == f));
+        self.pictures.borrow_mut().retain(|f, _| used(f));
         let mut y = self.top() + 36.0;
         for i in visible(&ed.blocks) {
             let b = &ed.blocks[i];
@@ -558,6 +806,8 @@ impl View {
                 Kind::Code => (4.0, (20.0, 32.0, 20.0, 18.0), 4.0, 21.0),
                 Kind::Divider => (0.0, (0.0, 0.0, 0.0, 0.0), 0.0, 17.0),
                 Kind::Page => (0.0, (0.0, 3.0, 0.0, 3.0), 0.0, 25.0),
+                Kind::Table => (8.0, (0.0, 0.0, 0.0, 0.0), 24.0, 35.0),
+                Kind::Image => (6.0, (0.0, 0.0, 0.0, 0.0), 8.0, 36.0),
                 k if k.is_list() => (0.0, (INDENT_W, 2.0, 0.0, 2.0), 0.0, 25.0),
                 _ => (0.0, (0.0, 3.0, 0.0, 3.0), 0.0, 25.0),
             };
@@ -570,7 +820,16 @@ impl View {
                     Err(_) => continue,
                 },
             };
-            let text_h = if b.kind.is_solid() { line } else { text.height };
+            let mut picture = (0.0, 0.0);
+            if let Some((file, width, _)) = b.image() {
+                let width = self.resizing.filter(|r| r.0 == i).map_or(width, |r| r.1 as u32);
+                picture = self.picture_size(file, width, text_w);
+            }
+            let text_h = match b.image() {
+                Some((_, _, about)) => picture.1 + if about.is_empty() { 0.0 } else { ABOUT_H },
+                None if b.kind.is_solid() => line,
+                None => text.height,
+            };
             let h = above + inset.1 + text_h + inset.3 + below;
             self.cache.insert(key, (b.clone(), text_w, text.clone()));
             self.rows.push(Row {
@@ -583,6 +842,7 @@ impl View {
                 text_y: y + above + inset.1,
                 line,
                 text,
+                picture,
             });
             y += h;
         }
@@ -670,10 +930,8 @@ impl View {
     pub fn vertical(&self, p: Pos, x: f32, down: bool) -> Pos {
         let Some(n) = self.rows.iter().position(|r| r.i == p.b) else { return p };
         let r = &self.rows[n];
-        let (_, top, h) = r.text.caret(p.c);
-        let y = if down { top + h + 1.0 } else { top - 1.0 };
-        if (0.0..r.text.height).contains(&y) {
-            return pos(r.i, r.text.hit(x - r.text_x, y));
+        if let Some(c) = r.text.step(p.c, x - r.text_x, down) {
+            return pos(r.i, c);
         }
         let next = if down { self.rows.get(n + 1) } else { n.checked_sub(1).map(|n| &self.rows[n]) };
         match next {
@@ -685,8 +943,7 @@ impl View {
     /// Start or end of the wrapped line the caret is on.
     pub fn line_edge(&self, p: Pos, end: bool) -> Pos {
         let Some(r) = self.row(p.b) else { return p };
-        let (_, top, h) = r.text.caret(p.c);
-        pos(p.b, r.text.hit(if end { 1e6 } else { -1.0 }, top + h / 2.0))
+        pos(p.b, r.text.edge(p.c, end))
     }
 
     /// The gap between rows nearest to `y`, as a row index from 1.
@@ -752,6 +1009,11 @@ impl View {
         if let Some(p) = s.panel {
             self.paint_panel(p, s.mouse)?;
         }
+        let _said = if s.tip && s.idle { self.paint_tip(s) } else { None };
+        #[cfg(test)]
+        {
+            self.said = _said;
+        }
         self.canvas.end()
     }
 
@@ -803,6 +1065,56 @@ impl View {
                         None => self.page_row(area, &format!("{} (deleted)", page_name(title)), t.faint, s),
                     }
                     hits.push((area, Hit::Link(r.i)));
+                }
+                Kind::Image => {
+                    let (file, _, about) = b.image().unwrap_or_default();
+                    let area = Rect::new(tx, ty, r.picture.0, r.picture.1);
+                    self.paint_picture(file, area);
+                    if !about.is_empty() {
+                        let line = Rect::new(tx, ty + area.h + 3.0, r.w, ABOUT_H - 3.0);
+                        c.text(about, &self.fonts.small, line, t.muted, Align::Left);
+                    }
+                    if selection.map_or(s.ed.caret.b == r.i, |(a, z)| (a.b..=z.b).contains(&r.i)) {
+                        c.stroke_round(area.grow(2.0), 4.0, 2.0, t.accent);
+                    }
+                    hits.push((area, Hit::Picture(r.i)));
+                    let edge = Rect::new(tx + area.w - 14.0, ty, 20.0, area.h);
+                    let known = self.pictures.borrow().get(file).is_some_and(|p| p.size.is_some());
+                    if known && (self.resizing.is_some_and(|z| z.0 == r.i) || self.hovered(edge.grow(2.0), s) || self.hovered(area, s)) {
+                        let tall = (area.h * 0.4).clamp(12.0, 48.0);
+                        let bar = Rect::new(tx + area.w - 11.0, ty + (area.h - tall) / 2.0, 5.0, tall);
+                        c.fill_round(bar.grow(1.0), 3.5, Color(1.0, 1.0, 1.0, 0.85));
+                        c.fill_round(bar, 2.5, Color(0.0, 0.0, 0.0, 0.6));
+                    }
+                    if known {
+                        hits.push((edge, Hit::Resize(r.i)));
+                    }
+                }
+                Kind::Table => {
+                    if let Some(g) = &r.text.grid {
+                        let (w, h) = (g.xs[g.xs.len() - 1], r.text.height);
+                        c.fill(Rect::new(tx, ty, w, g.ys[1]), t.box_fill);
+                        for x in &g.xs {
+                            c.fill(Rect::new((tx + x).round(), ty, 1.0, h), t.line);
+                        }
+                        for y in &g.ys {
+                            c.fill(Rect::new(tx, (ty + y).round(), w + 1.0, 1.0), t.line);
+                        }
+                        if s.ed.caret.b == r.i && selection.is_none() {
+                            let q = g.area(&g.at(s.ed.caret.c).0);
+                            c.stroke_round(Rect::new(tx + q.x + 0.5, ty + q.y + 0.5, q.w, q.h), 2.0, 1.5, t.accent);
+                        }
+                        let band = Rect::new(left, r.y + dy, self.size.0 - left, r.h);
+                        if self.hovered(band, s) {
+                            let right = Rect::new(tx + w + 5.0, ty, 16.0, h);
+                            let below = Rect::new(tx, ty + h + 5.0, w, 16.0);
+                            for (q, hit) in [(right, Hit::AddColumn(r.i)), (below, Hit::AddRow(r.i))] {
+                                c.fill_round(q, 4.0, if self.hovered(q, s) { t.line } else { t.hover });
+                                c.text("\u{E710}", &self.fonts.icons_small, q, t.muted, Align::Center);
+                                hits.push((q, hit));
+                            }
+                        }
+                    }
                 }
                 Kind::Bullet => {
                     let (cx, cy) = (r.x + 11.0, ty + r.line / 2.0 + 1.0);
@@ -882,6 +1194,11 @@ impl View {
                         c.draw_layout(&l, tx, ty, t.faint);
                     }
                 }
+            } else if let Some(g) = &r.text.grid {
+                for (cell, text) in &g.cells {
+                    let (ox, oy) = g.origin(cell);
+                    c.draw_layout(&text.layout, tx + ox, ty + oy, t.text);
+                }
             } else {
                 c.draw_layout(&r.text.layout, tx, ty, t.text);
             }
@@ -938,6 +1255,26 @@ impl View {
             c.fill_round(Rect::new(self.size.0 - 9.0, y + 2.0, 5.0, h - 4.0), 2.5, t.line);
         }
         self.hits = hits;
+    }
+
+    /// Says what the thing under the mouse does.
+    fn paint_tip(&self, s: &Scene) -> Option<&'static str> {
+        let (x, y) = s.mouse?;
+        let &(r, hit) = self.hits.iter().rev().find(|(r, _)| r.contains(x, y))?;
+        let (what, key) = tip(hit, s, self.dark)?;
+        let font = &self.fonts.small;
+        let (what_w, key_w) = (self.text_width(what, font), self.text_width(key, font));
+        let w = what_w + if key.is_empty() { 18.0 } else { key_w + 28.0 };
+        let left = (r.x + (r.w - w) / 2.0).min(self.size.0 - w - 6.0).max(6.0);
+        let below = r.y + r.h + 6.0;
+        let top = if below + 26.0 > self.size.1 { r.y - 32.0 } else { below };
+        let q = Rect::new(left, top.max(4.0), w, 26.0);
+        self.canvas.panel(q, Color::hex(0x2B2B2B, 1.0), Color(1.0, 1.0, 1.0, 0.12));
+        let text = Rect::new(q.x + 9.0, q.y, what_w + 2.0, q.h);
+        self.canvas.text(what, font, text, Color::hex(0xFFFFFF, 1.0), Align::Left);
+        let text = Rect::new(q.x + what_w + 19.0, q.y, key_w + 2.0, q.h);
+        self.canvas.text(key, font, text, Color::hex(0xFFFFFF, 0.6), Align::Left);
+        Some(what)
     }
 
     /// A page's icon and underlined name, for links inside the text.
@@ -1530,6 +1867,69 @@ pub fn page_name(title: &str) -> &str {
     }
 }
 
+/// What a button does, and the keys that do the same.
+fn tip(hit: Hit, s: &Scene, dark: bool) -> Option<(&'static str, &'static str)> {
+    Some(match hit {
+        Hit::PageMenu(_) => ("Move, delete and more", ""),
+        Hit::PageToggle(_) => ("Show or hide subpages", ""),
+        Hit::Subpage(_) => ("Add a page inside", ""),
+        Hit::CloseTab(_) => ("Close tab", "Ctrl+W"),
+        Hit::NewTab => ("New tab", "Ctrl+T"),
+        Hit::Back => ("Back", "Alt+←"),
+        Hit::Forward => ("Forward", "Alt+→"),
+        Hit::MoreCrumbs => ("Pages in between", ""),
+        Hit::Theme if dark => ("Light mode", "Ctrl+Shift+L"),
+        Hit::Theme => ("Dark mode", "Ctrl+Shift+L"),
+        Hit::Folder => ("Open the folder with your pages", ""),
+        Hit::Trash => ("Trash", ""),
+        Hit::Updates if s.newer => ("See what is new and update", ""),
+        Hit::Updates => ("Check for updates", ""),
+        Hit::PanelClose => ("Close", "Esc"),
+        Hit::Sidebar if s.sidebar => ("Hide side bar", "Ctrl+\\"),
+        Hit::Sidebar => ("Show side bar", "Ctrl+\\"),
+        Hit::Minimize => ("Minimize", ""),
+        Hit::Maximize if s.maximized => ("Restore", ""),
+        Hit::Maximize => ("Maximize", ""),
+        Hit::Close => ("Close", "Alt+F4"),
+        Hit::Handle(_) => ("Drag to move, click for options", ""),
+        Hit::Plus(_) => ("Add a block below", "/"),
+        Hit::Flip(i) if matches!(s.ed.block(i).kind, Kind::Toggle { .. }) => ("Open or close", "Ctrl+Enter"),
+        Hit::Resize(_) => ("Drag to resize", ""),
+        Hit::AddRow(_) => ("Add a row", ""),
+        Hit::AddColumn(_) => ("Add a column", ""),
+        Hit::Style(BOLD) => ("Bold", "Ctrl+B"),
+        Hit::Style(ITALIC) => ("Italic", "Ctrl+I"),
+        Hit::Style(UNDERLINE) => ("Underline", "Ctrl+U"),
+        Hit::Style(STRIKE) => ("Strikethrough", "Ctrl+Shift+S"),
+        Hit::Style(_) => ("Code", "Ctrl+E"),
+        Hit::MakeLink => ("Link", "Ctrl+K"),
+        Hit::FindStep(true) => ("Previous match", "Shift+Enter"),
+        Hit::FindStep(false) => ("Next match", "Enter"),
+        Hit::FindMore => ("Replace", "Ctrl+H"),
+        Hit::FindClose => ("Close", "Esc"),
+        _ => return None,
+    })
+}
+
+/// Shares out the width of a table: columns get what they want, and when that is too much, the
+/// widest ones give in first.
+fn fit(wanted: &[f32], room: f32) -> Vec<f32> {
+    let mut limit = f32::MAX;
+    if wanted.iter().sum::<f32>() > room {
+        let mut sorted = wanted.to_vec();
+        sorted.sort_by(f32::total_cmp);
+        let mut left = room;
+        for (n, w) in sorted.iter().enumerate() {
+            limit = left / (sorted.len() - n) as f32;
+            if *w > limit {
+                break;
+            }
+            left -= w;
+        }
+    }
+    wanted.iter().map(|w| w.min(limit)).collect()
+}
+
 fn placeholder(kind: Kind, focused: bool) -> Option<&'static str> {
     match kind {
         Kind::Title => Some("Untitled"),
@@ -1589,6 +1989,13 @@ fn number_label(n: u32, indent: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_columns_make_room_first() {
+        assert_eq!(fit(&[120.0, 150.0], 700.0), [120.0, 150.0]);
+        assert_eq!(fit(&[120.0, 900.0, 300.0], 700.0), [120.0, 290.0, 290.0]);
+        assert_eq!(fit(&[200.0; 4], 400.0), [100.0; 4]);
+    }
 
     #[test]
     fn nested_numbers_use_letters_then_roman() {

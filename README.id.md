@@ -2,7 +2,7 @@
 
 [English](README.md) · **Bahasa Indonesia**
 
-Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: perintah slash, shortcut Markdown, dan blok yang bisa digeser. Satu file `.exe` portable sekitar **600 KB**, tanpa installer, tanpa akun, tanpa Electron. Dibangun native dengan Rust dan Direct2D.
+Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: perintah slash, shortcut Markdown, dan blok yang bisa digeser. Satu file `.exe` portable sekitar **700 KB**, tanpa installer, tanpa akun, tanpa Electron. Dibangun native dengan Rust dan Direct2D.
 
 **[Unduh untuk Windows](https://github.com/muhakbarcom/slash-pad/releases/latest/download/slash-pad.exe)** · [Situs web](https://muhakbarcom.github.io/slash-pad/id/)
 
@@ -13,6 +13,8 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 - **Menu slash**: ketik `/` lalu pilih blok, atau terus ketik untuk menyaring (`/todo`, `/h2`, `/kode`).
 - **Markdown sambil ngetik**: `#`, `-`, `1.`, `[]`, `>` dan lainnya langsung jadi blok; `**tebal**`, `*miring*`, `~~coret~~`, dan `` `kode` `` langsung berubah gaya begitu ditutup.
 - **Blok**: teks, tiga tingkat judul, daftar bullet, nomor, dan to-do, toggle, kutipan, callout, kode, dan garis pemisah. Semuanya bisa bertingkat.
+- **Tabel**: ketik `/tabel` lalu pindah antar sel dengan `Tab` dan `Enter`. Tambah baris dan kolom lewat tepinya, atur perataannya dari menu, atau tempel sel langsung dari spreadsheet.
+- **Gambar**: ketik `/gambar`, tempel screenshot, atau jatuhkan file ke halaman, lalu tarik tepinya untuk mengubah ukuran. Gambar disalin ke folder `images` di sebelah halamanmu.
 - **Geser untuk menyusun**: arahkan mouse ke baris lalu tarik titik-titiknya, atau klik untuk menduplikasi, menghapus, atau mengubah jenisnya.
 - **Tab**: buka beberapa halaman sekaligus dan geser urutannya; tiap tab mengingat posisi dan riwayat undo-nya saat kamu berpindah-pindah.
 - **Halaman di dalam halaman**: bisa bertingkat sedalam apa pun; breadcrumb menunjukkan posisimu dan jalan kembali ke atas. Ketik `/page` untuk menambah subhalaman beserta tautannya, atau seret halaman di sidebar untuk menyusunnya.
@@ -27,6 +29,8 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 | Menu slash | Blok dengan tema gelap |
 | --- | --- |
 | ![Menu slash](docs/slash.png) | ![Blok dengan tema gelap](docs/blocks-dark.png) |
+
+![Halaman dengan gambar dan tabel](docs/table-light.png)
 
 ## Instalasi
 
@@ -63,9 +67,9 @@ Notepad gratis dan open-source untuk Windows dengan gaya ngetik seperti Notion: 
 | `Ctrl + B` / `I` / `U` / `E` | Tebal / miring / garis bawah / kode |
 | `Ctrl + Shift + S` | Coret |
 | `Ctrl + Shift + 0` … `8` | Ubah jadi teks, judul 1–3, to-do, bullet, nomor, toggle, kode |
-| `Tab` / `Shift + Tab` | Masuk / keluar satu tingkat |
-| `Shift + Enter` | Ganti baris di dalam blok |
-| `Ctrl + Enter` | Centang to-do, buka toggle, atau keluar dari blok kode |
+| `Tab` / `Shift + Tab` | Masuk / keluar satu tingkat, atau ke sel tabel berikutnya / sebelumnya |
+| `Shift + Enter` | Ganti baris di dalam blok atau sel |
+| `Ctrl + Enter` | Centang to-do, buka toggle, atau keluar dari blok kode atau tabel |
 | `Ctrl + Shift + ↑` / `↓` | Pindahkan blok |
 | `Ctrl + D` | Duplikat blok |
 | `Ctrl + Shift + V` | Tempel sebagai teks polos |

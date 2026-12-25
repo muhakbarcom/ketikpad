@@ -1,6 +1,7 @@
 //! Commands offered by the slash menu, the block menu and the page search.
 
 use crate::model::Kind;
+use crate::table::TableOp;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -21,6 +22,14 @@ pub enum Action {
     /// Ask which page to link to.
     PickLink,
     LinkTo(usize),
+    /// Ask for a picture file.
+    PickPicture,
+    OpenPicture,
+    /// Ask for the words below a picture, or take them from the search box.
+    AskAbout,
+    SetAbout,
+    OwnSize,
+    Table(TableOp),
     /// Link the selected text to the address in the search box, or to nowhere.
     SetLink,
     Unlink,
@@ -51,7 +60,7 @@ pub fn item(icon: &'static str, title: &str, hint: &str, action: Action) -> Item
 type Entry = (&'static str, &'static str, &'static str, Action, &'static str);
 
 /// icon, title, shortcut, what it does, extra search words
-const BLOCKS: [Entry; 14] = [
+const BLOCKS: [Entry; 16] = [
     ("Aa", "Text", "", Action::Turn(Kind::Text), "paragraph plain teks"),
     ("H1", "Heading 1", "#", Action::Turn(Kind::H1), "h1 title big judul"),
     ("H2", "Heading 2", "##", Action::Turn(Kind::H2), "h2 judul"),
@@ -64,6 +73,8 @@ const BLOCKS: [Entry; 14] = [
     ("💡", "Callout", "!", Action::Turn(Kind::Callout), "note info catatan"),
     ("\u{E943}", "Code", "```", Action::Turn(Kind::Code), "snippet kode"),
     ("—", "Divider", "---", Action::Turn(Kind::Divider), "line hr separator garis"),
+    ("\u{E80A}", "Table", "", Action::Turn(Kind::Table), "grid spreadsheet rows columns tabel"),
+    ("\u{EB9F}", "Image", "", Action::PickPicture, "picture photo gambar foto"),
     ("\u{E7C3}", "Page", "", Action::NewLinkedPage, "subpage new halaman subhalaman"),
     ("\u{E71B}", "Link to page", "", Action::PickLink, "existing tautan halaman"),
 ];
@@ -99,11 +110,11 @@ mod tests {
     #[test]
     fn slash_search_finds_the_obvious_thing_first() {
         for (q, title) in
-            [("h2", "Heading 2"), ("todo", "To-do list"), ("co", "Code"), ("num", "Numbered list"), ("judul", "Heading 1"), ("page", "Page"), ("link", "Link to page")]
+            [("h2", "Heading 2"), ("todo", "To-do list"), ("co", "Code"), ("num", "Numbered list"), ("judul", "Heading 1"), ("page", "Page"), ("link", "Link to page"), ("tab", "Table"), ("gambar", "Image")]
         {
             assert_eq!(blocks(q)[0].title, title, "{q}");
         }
-        assert_eq!(blocks("").len(), 14);
+        assert_eq!(blocks("").len(), 16);
         assert!(blocks("zzz").is_empty());
     }
 }
